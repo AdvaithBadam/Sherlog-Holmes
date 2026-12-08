@@ -130,6 +130,7 @@ METRIC_ALIASES = {
     "pool_utilization_percent": "pool_utilization",
     "db_pool_utilization": "pool_utilization",
     "latency_ms": "request_latency_ms",
+    "request_latency": "request_latency_ms",  # demo environment: one observation per request
     "http_request_duration_ms": "request_latency_ms",
     "error_rate": "http_error_rate",
     "http_error_rate_percent": "http_error_rate",
