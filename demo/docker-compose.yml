@@ -1,0 +1,82 @@
+name: sherlog-demo
+x-telemetry: &telemetry
+  TELEMETRY_HTTP_ENABLED: ${TELEMETRY_HTTP_ENABLED:-true}
+  TELEMETRY_ENDPOINT: ${TELEMETRY_ENDPOINT:-http://host.docker.internal:8000/telemetry}
+  TELEMETRY_QUEUE_SIZE: ${TELEMETRY_QUEUE_SIZE:-1024}
+  RECORDINGS_DIR: /app/recordings
+
+x-app: &app
+  image: sherlog-demo-app:local
+  pull_policy: never
+  init: true
+  restart: unless-stopped
+  stop_grace_period: 20s
+  volumes:
+    - ./recordings:/app/recordings
+  environment: *telemetry
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=2)"]
+    interval: 5s
+    timeout: 3s
+    retries: 10
+    start_period: 10s
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment: &database
+      POSTGRES_DB: ${POSTGRES_DB:-sherlog_demo}
+      POSTGRES_USER: ${POSTGRES_USER:-sherlog_demo}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Copy .env.example to .env or set POSTGRES_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -h 127.0.0.1 -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  order-service:
+    <<: *app
+    command: ["services.order_service:app", "--host", "0.0.0.0", "--port", "8080", "--no-access-log"]
+    ports: ["127.0.0.1:8004:8080"]
+    depends_on:
+      postgres: {condition: service_healthy}
+    environment:
+      <<: [*telemetry, *database]
+      POSTGRES_HOST: postgres
+      POOL_MIN_SIZE: ${POOL_MIN_SIZE:-5}
+      POOL_MAX_SIZE: ${POOL_MAX_SIZE:-5}
+      POOL_ACQUIRE_TIMEOUT: ${POOL_ACQUIRE_TIMEOUT:-2}
+
+  auth-service:
+    <<: *app
+    command: ["services.auth_service:app", "--host", "0.0.0.0", "--port", "8080", "--no-access-log"]
+    ports: ["127.0.0.1:8002:8080"]
+
+  user-service:
+    <<: *app
+    command: ["services.user_service:app", "--host", "0.0.0.0", "--port", "8080", "--no-access-log"]
+    ports: ["127.0.0.1:8003:8080"]
+
+  gateway:
+    <<: *app
+    build: .
+    command: ["services.gateway:app", "--host", "0.0.0.0", "--port", "8080", "--no-access-log"]
+    ports: ["127.0.0.1:8001:8080"]
+    depends_on:
+      auth-service: {condition: service_healthy}
+      user-service: {condition: service_healthy}
+      order-service: {condition: service_healthy}
+    environment:
+      <<: *telemetry
+      AUTH_URL: http://auth-service:8080
+      GATEWAY_URL: http://127.0.0.1:8080
+      USER_URL: http://user-service:8080
+      ORDER_URL: http://order-service:8080
+      POOL_ACQUIRE_TIMEOUT: ${POOL_ACQUIRE_TIMEOUT:-2}
+      DOWNSTREAM_TIMEOUT: ${DOWNSTREAM_TIMEOUT:-5}
+
+volumes:
+  postgres-data: {}
