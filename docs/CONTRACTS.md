@@ -82,6 +82,16 @@ A span with `attributes.http_status_code >= 500` is treated as an error even if 
 
 Aliases such as `latency_ms`, `error_rate` and `db_pool_utilization` are mapped automatically. If a service sends no spans, these metrics are used for its health instead.
 
+### Compatibility with the demo environment (`feature/demo-environment`)
+
+This was checked against `demo/TELEMETRY.md` and a real recording, `demo/recordings/full_incident.jsonl`. It works as-is, with no changes needed on the demo side:
+
+- All 2,089 records were accepted, sent one JSON object per POST as the exporter does. Ingestion took p99 7.6 ms per request, well inside the exporter's 1 s timeout. A retried record is reported as a duplicate, not stored twice.
+- `request_latency` is mapped to `request_latency_ms`, `WARNING` to `WARN`, and `attributes.status_code` to `http_status_code`. The `http_status_code`, `active_connections`, `idle_connections`, `total_connections` and `max_connections` metrics are stored and searchable.
+- Generic span names (`handle_request`, `downstream_http`) are shown as `METHOD /route` in the timeline.
+- Result: one incident (INC-001), affecting gateway, order-service and postgresql-pool; auth and user stayed healthy. The mock investigator traced it to postgresql-pool, with propagation `postgresql-pool → order-service → gateway`. The incident auto-resolved after recovery.
+- Once `demo/` is merged, the dashboard's Replay menu lists `demo/recordings/*.jsonl` too. A copy of the full recording is kept in `tests/fixtures/` as a regression test.
+
 ### Normalization and limits
 
 - A missing `id` is replaced by a content hash, so retrying the same record is still deduplicated. A missing `timestamp` becomes the receive time. `attributes` may be omitted.
