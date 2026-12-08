@@ -1,0 +1,8 @@
+# Pinned to versions that support Python 3.9+ (the lowest version on the team's machines).
+fastapi==0.115.6
+uvicorn[standard]==0.32.1
+pydantic==2.10.6
+networkx==3.2.1
+httpx==0.28.1
+python-dotenv==1.0.1
+pytest==8.3.4
