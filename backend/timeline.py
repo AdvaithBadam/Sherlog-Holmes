@@ -31,6 +31,15 @@ def _name(svc: Optional[str]) -> str:
     return DISPLAY_NAMES.get(svc or "", svc or "?")
 
 
+def _op(s: Dict[str, Any]) -> str:
+    """Readable operation label: prefer 'METHOD /route' over generic span names like handle_request."""
+    attrs = s.get("attributes") or {}
+    route = attrs.get("route")
+    if route and s.get("operation") in ("handle_request", "downstream_http", None, ""):
+        return f"{attrs.get('method', '')} {route}".strip()
+    return str(s.get("operation"))
+
+
 def _event(ts: float, service: Optional[str], kind: str, title: str, evidence_id: Optional[str],
            severity: str = "error", detail: Optional[str] = None) -> Dict[str, Any]:
     return {"ts": ts, "time": to_iso(ts), "service": service, "kind": kind, "title": title,
@@ -77,11 +86,11 @@ def build_timeline(start: float, end: float, incident: Optional[Dict[str, Any]] 
             bits.append(f"HTTP {attrs['http_status_code']}")
         bits.append(f"{float(s.get('duration_ms') or 0):.0f} ms")
         if s.get("target_service"):
-            title = f"{_name(s['service'])} → {_name(s['target_service'])}: {s.get('operation')} failed"
+            title = f"{_name(s['service'])} → {_name(s['target_service'])}: {_op(s)} failed"
         elif s["service"] in ("gateway",) and attrs.get("http_status_code"):
-            title = f"{_name(s['service'])} returned HTTP {attrs['http_status_code']} for {s.get('operation')}"
+            title = f"{_name(s['service'])} returned HTTP {attrs['http_status_code']} for {_op(s)}"
         else:
-            title = f"{_name(s['service'])}: {s.get('operation')} failed"
+            title = f"{_name(s['service'])}: {_op(s)} failed"
         events.append(_event(s["ts_epoch"], s["service"], "trace", title, s["id"], "error", ", ".join(bits)))
 
     # 3. First ERROR/WARN log per (service, message template), max 3 per service.
@@ -93,7 +102,16 @@ def build_timeline(start: float, end: float, incident: Optional[Dict[str, Any]] 
         seen_log.add(key)
         per_service[l["service"]] = per_service.get(l["service"], 0) + 1
         sev = "error" if l.get("level") in ("ERROR", "FATAL", "CRITICAL") else "warn"
-        events.append(_event(l["ts_epoch"], l["service"], "log", f"{_name(l['service'])} {l.get('level')}: {l.get('message','')[:140]}", l["id"], sev))
+        attrs = l.get("attributes") or {}
+        ctx = []
+        if attrs.get("route"):
+            ctx.append(f"{attrs.get('method', '')} {attrs['route']}".strip())
+        if attrs.get("http_status_code") and str(attrs["http_status_code"]) not in l.get("message", ""):
+            ctx.append(f"HTTP {attrs['http_status_code']}")
+        if attrs.get("error_type") and str(attrs["error_type"]) not in l.get("message", ""):
+            ctx.append(str(attrs["error_type"]))
+        events.append(_event(l["ts_epoch"], l["service"], "log", f"{_name(l['service'])} {l.get('level')}: {l.get('message','')[:140]}",
+                             l["id"], sev, ", ".join(ctx) or None))
 
     events.sort(key=lambda e: e["ts"])
     events = events[:max_events]

@@ -13,7 +13,11 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import collector
-from config import DATA_DIR
+from config import DATA_DIR, ROOT_DIR
+
+# Person 3's recorded datasets (demo/recordings/*.jsonl) are replayable too, read-only.
+DEMO_RECORDINGS_DIR = (ROOT_DIR / "demo" / "recordings").resolve()
+DEMO_PREFIX = "demo/recordings/"
 from timeutil import to_epoch, to_iso
 
 log = logging.getLogger("sherlog.replay")
@@ -24,13 +28,20 @@ def list_datasets() -> List[Dict[str, Any]]:
     if DATA_DIR.exists():
         for p in sorted(DATA_DIR.glob("*.jsonl")):
             out.append({"name": p.name, "size_bytes": p.stat().st_size})
+    if DEMO_RECORDINGS_DIR.exists():
+        for p in sorted(DEMO_RECORDINGS_DIR.glob("*.jsonl")):
+            out.append({"name": DEMO_PREFIX + p.name, "size_bytes": p.stat().st_size})
     return out
 
 
 def _resolve(name: str) -> Path:
-    candidate = (DATA_DIR / Path(name).name).resolve()
-    if candidate.parent != DATA_DIR or candidate.suffix != ".jsonl" or not candidate.exists():
-        raise FileNotFoundError(f"dataset '{name}' not found in data/ (expected a .jsonl file)")
+    """Only bare .jsonl file names inside data/ or demo/recordings/ are allowed."""
+    base, rest = DATA_DIR, name
+    if name.startswith(DEMO_PREFIX):
+        base, rest = DEMO_RECORDINGS_DIR, name[len(DEMO_PREFIX):]
+    candidate = (base / Path(rest).name).resolve()
+    if Path(rest).name != rest or candidate.parent != base or candidate.suffix != ".jsonl" or not candidate.exists():
+        raise FileNotFoundError(f"dataset '{name}' not found (expected a .jsonl file in data/ or demo/recordings/)")
     return candidate
 
 
