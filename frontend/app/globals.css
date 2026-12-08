@@ -1,0 +1,135 @@
+@import "tailwindcss";
+
+/*
+  Sherlog Holmes — "case board" palette.
+  Charcoal surfaces, a brass accent reserved for the probable origin of an incident,
+  and status colours (green / amber / red) reserved for service health only.
+*/
+:root {
+  --coal: #15171b;        /* page */
+  --slate: #1b1e23;       /* panels */
+  --slate-2: #22262c;     /* raised rows */
+  --line: #2d3239;        /* hairlines */
+  --line-strong: #3b414a;
+  --parchment: #e9e4d8;   /* primary text */
+  --ash: #9a9ca3;         /* secondary text */
+  --ash-dim: #6d7078;
+  --brass: #d6b25e;       /* accent: probable origin, primary actions */
+  --brass-dim: #8f7740;
+  --ok: #4fb27a;
+  --warn: #e0a237;
+  --bad: #e25b50;
+  --thread: #e25b50;      /* the propagation "red thread" */
+  --unknown: #5d6169;
+
+  /* chart series (validated for CVD separation on the panel surface) */
+  --s-gateway: #338ced;
+  --s-auth: #e24d8b;
+  --s-user: #9887ef;
+  --s-order: #00a888;
+}
+
+@theme inline {
+  --color-coal: var(--coal);
+  --color-slate: var(--slate);
+  --color-slate-2: var(--slate-2);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-parchment: var(--parchment);
+  --color-ash: var(--ash);
+  --color-ash-dim: var(--ash-dim);
+  --color-brass: var(--brass);
+  --color-brass-dim: var(--brass-dim);
+  --color-ok: var(--ok);
+  --color-warn: var(--warn);
+  --color-bad: var(--bad);
+  --color-unknown: var(--unknown);
+  --font-sans: "Avenir Next", "Avenir", "Segoe UI", "Helvetica Neue", system-ui, sans-serif;
+  --font-serif: "Iowan Old Style", "Palatino Linotype", "Palatino", "Book Antiqua", Georgia, serif;
+  --font-mono: "SF Mono", "JetBrains Mono", "Menlo", "Consolas", ui-monospace, monospace;
+}
+
+html,
+body {
+  background: var(--coal);
+  color: var(--parchment);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Visible keyboard focus everywhere */
+:focus-visible {
+  outline: 2px solid var(--brass);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.panel {
+  background: var(--slate);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.case-title {
+  font-family: var(--font-serif);
+  font-weight: 600;
+  letter-spacing: 0.005em;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Scrollbars that don't shout */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+
+/* React Flow theming */
+.react-flow__attribution {
+  display: none;
+}
+.react-flow__controls button {
+  background: var(--slate-2);
+  border-color: var(--line);
+  fill: var(--ash);
+}
+.react-flow__controls button:hover {
+  background: var(--line);
+}
+
+@keyframes thread-flow {
+  to {
+    stroke-dashoffset: -24;
+  }
+}
+.thread-path {
+  animation: thread-flow 1.2s linear infinite;
+}
+@keyframes pulse-ring {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+.pulse {
+  animation: pulse-ring 1.6s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .thread-path,
+  .pulse {
+    animation: none;
+  }
+}
+
+/* Recharts text */
+.recharts-cartesian-axis-tick-value {
+  fill: var(--ash-dim);
+  font-size: 11px;
+}
