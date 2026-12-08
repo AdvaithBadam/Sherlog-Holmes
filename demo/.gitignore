@@ -1,0 +1,10 @@
+.env
+.venv/
+__pycache__/
+.pytest_cache/
+recordings/*
+!recordings/.gitkeep
+!recordings/healthy.jsonl
+!recordings/fault.jsonl
+!recordings/recovery.jsonl
+!recordings/full_incident.jsonl
