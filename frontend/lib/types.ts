@@ -61,6 +61,7 @@ export interface IncidentSummary {
   affected_services: string[];
   alert: string;
   investigation_status: "not_started" | "running" | "completed" | "failed";
+  investigation_id?: string | null;
   investigation_mode?: string;
   investigation_error?: string | null;
   probable_root_cause?: { service: string; description: string; confidence: string } | null;

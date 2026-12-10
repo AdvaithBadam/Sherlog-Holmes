@@ -37,6 +37,15 @@ export default function Home() {
     }
   }, [data, pinned, selectedIncident]);
 
+  // Keep the case panel in step with the incident list: when the selected incident's
+  // investigation changes (re-run from another tab or the API, or finished while this
+  // page was hidden), refetch its detail right away instead of waiting for its own poll.
+  const sel = data?.incidents.find((i) => i.id === selectedIncident);
+  const runKey = sel ? `${sel.investigation_id ?? ""}:${sel.investigation_status ?? ""}` : "";
+  useEffect(() => {
+    if (selectedIncident && runKey) mutate(`/incidents/${selectedIncident}`);
+  }, [mutate, selectedIncident, runKey]);
+
   const investigate = useCallback(
     async (id: string) => {
       setStartError(null);
