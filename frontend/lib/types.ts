@@ -144,7 +144,7 @@ export interface TelemetryRecord {
   target_service?: string | null;
   duration_ms?: number;
   status?: string;
-  verification?: "verified" | "verified_outside_bundle" | "verified_retrieved" | "missing";
+  verification?: "verified" | "verified_outside_bundle" | "verified_retrieved" | "unsupplied" | "missing";
 }
 
 export interface Hypothesis {
@@ -195,7 +195,7 @@ export interface Investigation {
     logs: TelemetryRecord[];
     metrics: TelemetryRecord[];
     traces: TelemetryRecord[];
-    unverified: { id: string; verification: string }[];
+    unverified: { id: string; verification: "missing" | "unsupplied" }[];
   };
 }
 

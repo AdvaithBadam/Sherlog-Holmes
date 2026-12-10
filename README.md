@@ -46,7 +46,7 @@ npm.cmd run dev
 ```
 
 Open http://localhost:3000. For the recorded demo, open **Demo controls**, choose
-`demo/recordings/full_incident.jsonl`, choose **2?**, and start replay. After replay
+`demo/recordings/full_incident.jsonl`, choose **2× real time**, and start replay. After replay
 finishes (about 32 seconds), select the new incident and click **Investigate**.
 Check the Gemini mode label, hypotheses, propagation and individual evidence records.
 The shipped recording has insufficient pre-incident request baseline for a measured change.
@@ -77,6 +77,42 @@ confirms a supplied record exists in storage. Claim support still requires human
 
 Run the backend suite from the repository root with `.\.venv\Scripts\python.exe -m pytest -q tests`.
 Provider tests use simulated HTTP responses. A real provider rehearsal requires a valid key.
+
+## macOS / Linux rehearsal
+
+The same steps in bash or zsh. Python 3.9 or newer works with the pinned requirements; use Node 22.
+Start each terminal in the repository root.
+
+**Backend terminal.** The key is read without echoing and stays in this terminal's environment.
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r backend/requirements.txt
+printf 'Gemini API key: '; read -rs GEMINI_API_KEY; echo; export GEMINI_API_KEY
+export GEMINI_MODEL=gemini-3.8-flash INVESTIGATION_MODE=live
+.venv/bin/python -m uvicorn main:app --app-dir backend --host 0.0.0.0 --port 8000
+```
+
+For an offline rehearsal, skip the key line and use `export INVESTIGATION_MODE=mock`.
+
+**Dashboard terminal**
+
+```bash
+cd frontend
+npm ci
+npm run dev
+```
+
+Then follow the same replay and investigation steps as above. For the live microservices:
+
+```bash
+cd demo
+[ -f .env ] || cp .env.example .env
+docker compose up --build -d --wait
+docker compose exec -T gateway python scripts/run_demo.py --healthy 90 --fault 24 --recovery 18
+```
+
+Docker Desktop must be running first. Run the backend suite with `.venv/bin/python -m pytest -q tests`.
 
 ## Configuration
 

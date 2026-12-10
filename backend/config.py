@@ -74,6 +74,8 @@ class Settings:
         }
 
         # HTTP
+        # Address the investigation engine uses to call back into this API (http mode).
+        self.public_api_url: str = os.getenv("PUBLIC_API_URL", "http://localhost:8000").rstrip("/")
         self.cors_origins = [
             o.strip()
             for o in os.getenv("CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000").split(",")
