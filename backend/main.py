@@ -335,7 +335,7 @@ def _group_evidence(check: Optional[Dict[str, Any]]) -> Dict[str, List[Dict[str,
     for eid, status in check.get("status", {}).items():
         rec = check.get("records", {}).get(eid)
         if rec is None:
-            groups["unverified"].append({"id": eid, "verification": "missing"})
+            groups["unverified"].append({"id": eid, "verification": status})
             continue
         item = dict(rec, verification=status)
         groups[{"log": "logs", "metric": "metrics", "trace": "traces"}[rec["type"]]].append(item)

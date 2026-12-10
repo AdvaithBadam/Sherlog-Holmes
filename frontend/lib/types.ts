@@ -144,7 +144,7 @@ export interface TelemetryRecord {
   target_service?: string | null;
   duration_ms?: number;
   status?: string;
-  verification?: "verified" | "verified_outside_bundle" | "missing";
+  verification?: "verified" | "verified_outside_bundle" | "verified_retrieved" | "missing";
 }
 
 export interface Hypothesis {
@@ -210,6 +210,7 @@ export interface TimelineEvent {
 }
 
 export interface Review {
+  investigation_id?: string;
   id: number;
   decision: "approved" | "rejected";
   reviewer: string;

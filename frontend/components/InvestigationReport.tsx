@@ -37,7 +37,7 @@ function RootCause({ report, inv, reviewed }: { report: Report; inv: Investigati
   const rc = report.root_cause;
   const check = inv.evidence_check;
   const rcIds = rc.evidence_ids;
-  const missing = rcIds.filter((id) => check?.status[id] === "missing").length;
+  const missing = rcIds.filter((id) => check?.missing.includes(id)).length;
   return (
     <section className="panel relative overflow-hidden p-5" style={{ borderColor: "var(--brass-dim)" }}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -147,7 +147,7 @@ function Remediation({ incidentId, report, detail, onReviewed }: { incidentId: s
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const reviews = detail.reviews.filter((r) => r.recommendation_index === null);
+  const reviews = detail.reviews.filter((r) => r.investigation_id === detail.investigation?.id && r.recommendation_index === null);
   const last = reviews[reviews.length - 1];
 
   async function decide(decision: "approved" | "rejected") {
@@ -273,7 +273,7 @@ export default function InvestigationReport({
   const inv = data.investigation;
   const report = inv?.status === "completed" ? inv.report : null;
   const cited = new Set(Object.keys(inv?.evidence_check?.status ?? {}));
-  const lastReview = data.reviews.filter((r) => r.recommendation_index === null).slice(-1)[0];
+  const lastReview = data.reviews.filter((r) => r.investigation_id === inv?.id && r.recommendation_index === null).slice(-1)[0];
 
   async function showEvidence(id: string) {
     if (cited.has(id)) {

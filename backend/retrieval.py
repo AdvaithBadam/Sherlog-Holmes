@@ -28,7 +28,8 @@ MAX_CONTEXT_LOG_GROUPS = 6
 def clean(record: Dict[str, Any]) -> Dict[str, Any]:
     """Public evidence form: redacted, without internal fields."""
     out = {k: v for k, v in record.items() if k not in ("ts_epoch",)}
-    return redact(out)
+    identifiers = {'id', 'trace_id', 'span_id', 'parent_span_id', 'duplicate_ids', 'evidence_ids', 'evidence_id'}
+    return {k: v if k in identifiers else redact({k: v})[k] for k, v in out.items()}
 
 
 def _types(t: Any) -> Optional[List[str]]:

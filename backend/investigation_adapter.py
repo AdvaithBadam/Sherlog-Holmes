@@ -42,6 +42,7 @@ class EvidenceBudget:
     def __init__(self, investigation: Dict[str, Any]) -> None:
         self.inv = investigation
         self.calls = 0
+        self.returned_ids = set()
 
     def _record(self, filters: Dict[str, Any], returned: int, note: Optional[str] = None) -> None:
         entry = {"at": to_iso(time.time()), "filters": {k: v for k, v in filters.items() if v is not None}, "returned": returned}
@@ -61,6 +62,7 @@ class EvidenceBudget:
         except Exception as e:  # bad filters must not crash the engine
             self._record(f, 0, f"error: {e}")
             return []
+        self.returned_ids.update(r['id'] for r in records)
         self._record(f, len(records))
         return records
 
@@ -138,7 +140,7 @@ def normalize_report(raw: Any, incident_id: str) -> Dict[str, Any]:
     }
 
 
-def check_references(report: Dict[str, Any], bundle_ids: set) -> Dict[str, Any]:
+def check_references(report: Dict[str, Any], bundle_ids: set, retrieved_ids=()) -> Dict[str, Any]:
     """Resolve every cited evidence id against storage. Missing ids are flagged as unverified."""
     cited: List[str] = list(report["root_cause"]["evidence_ids"])
     for h in report["hypotheses"]:
@@ -148,7 +150,12 @@ def check_references(report: Dict[str, Any], bundle_ids: set) -> Dict[str, Any]:
     status = {}
     for eid in cited:
         if eid in found:
-            status[eid] = "verified" if eid in bundle_ids else "verified_outside_bundle"
+            if eid in bundle_ids:
+                status[eid] = "verified"
+            elif eid in retrieved_ids:
+                status[eid] = "verified_retrieved"
+            else:
+                status[eid] = "unsupplied"
         else:
             status[eid] = "missing"
     unsupported = []
@@ -161,10 +168,10 @@ def check_references(report: Dict[str, Any], bundle_ids: set) -> Dict[str, Any]:
             unsupported.append(f"Supported hypothesis without evidence: {h['description']}")
     return {
         "status": status,
-        "verified": [e for e, s in status.items() if s != "missing"],
-        "missing": [e for e, s in status.items() if s == "missing"],
+        "verified": [e for e, s in status.items() if s in ("verified", "verified_retrieved")],
+        "missing": [e for e, s in status.items() if s in ("missing", "unsupplied")],
         "unsupported_claims": unsupported,
-        "records": {eid: clean(r) for eid, r in found.items()},
+        "records": {eid: clean(r) for eid, r in found.items() if status[eid] != "unsupplied"},
     }
 
 
@@ -225,7 +232,9 @@ class InvestigationManager:
         return t is not None and not t.done()
 
     def budget_for(self, incident_id: str) -> Optional[EvidenceBudget]:
-        return self.budgets.get(incident_id) if self.is_running(incident_id) else None
+        if self.is_running(incident_id) and self.active[incident_id]["mode"] == "http":
+            return self.budgets.get(incident_id)
+        return None
 
     async def start(self, incident_id: str, mode: Optional[str] = None) -> Dict[str, Any]:
         incident = get_storage().get_incident(incident_id)
@@ -252,6 +261,8 @@ class InvestigationManager:
         get_storage().save_investigation(inv)
 
         def mark(inc: Dict[str, Any]) -> None:
+            inc.pop("investigation_error", None)
+            inc.pop("probable_root_cause", None)
             inc["investigation_status"] = "running"
             inc["investigation_id"] = inv["id"]
             inc["investigation_mode"] = mode
@@ -274,7 +285,14 @@ class InvestigationManager:
             raw = await asyncio.wait_for(_call_engine(inv["mode"], bundle, budget), timeout=settings.investigation_timeout_s)
             report = normalize_report(raw, incident_id)
             report["mode"] = inv["mode"]
-            inv["evidence_check"] = check_references(report, all_evidence_ids(bundle))
+            initial_ids = all_evidence_ids(bundle)
+            retrieved_ids = budget.returned_ids
+            if inv["mode"] == "live":
+                # The engine can exclude IDs mentioned only in aggregates or duplicate lists.
+                invalid = set(report["verification"].get("invalid_references", []))
+                initial_ids -= invalid
+                retrieved_ids = retrieved_ids - invalid
+            inv["evidence_check"] = check_references(report, initial_ids, retrieved_ids)
             inv["report"] = report
             inv["status"] = "completed"
         except asyncio.TimeoutError:
