@@ -101,7 +101,7 @@ def _monitoring() -> Dict[str, Any]:
 
 def _incident_summary(inc: Dict[str, Any]) -> Dict[str, Any]:
     keys = ("id", "status", "severity", "detected_at", "affected_service", "affected_services", "alert",
-            "investigation_status", "investigation_mode", "investigation_error", "probable_root_cause",
+            "investigation_status", "investigation_id", "investigation_mode", "investigation_error", "probable_root_cause",
             "resolved_at", "time_window")
     out = {k: inc.get(k) for k in keys}
     out["signal_count"] = len(inc.get("signals", []))

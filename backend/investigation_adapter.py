@@ -210,7 +210,7 @@ async def _call_engine(mode: str, bundle: Dict[str, Any], budget: EvidenceBudget
                 settings.investigator_url,
                 json={
                     "evidence_bundle": bundle,
-                    "evidence_query_url": "http://localhost:8000/evidence/query",
+                    "evidence_query_url": f"{settings.public_api_url}/evidence/query",
                     "incident_id": bundle["incident_id"],
                 },
             )
@@ -232,7 +232,7 @@ class InvestigationManager:
         return t is not None and not t.done()
 
     def budget_for(self, incident_id: str) -> Optional[EvidenceBudget]:
-        if self.is_running(incident_id) and self.active[incident_id]["mode"] == "http":
+        if self.is_running(incident_id) and (self.active.get(incident_id) or {}).get("mode") == "http":
             return self.budgets.get(incident_id)
         return None
 
@@ -323,6 +323,7 @@ class InvestigationManager:
 
             incidents.update_incident(incident_id, done)
             self.active.pop(incident_id, None)
+            self.budgets.pop(incident_id, None)
 
     def recover_interrupted(self) -> None:
         """Mark investigations left 'running' by a previous process as failed."""
