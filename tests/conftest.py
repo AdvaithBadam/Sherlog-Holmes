@@ -11,6 +11,11 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 os.environ["DETECTOR_ENABLED"] = "0"  # tests drive detection explicitly
 os.environ.setdefault("INVESTIGATION_MODE", "mock")
+# A developer's .env may point at real systems (the demo's fault controller, an engine
+# service, the Gemini API). Tests must never reach them, so blank these before config
+# loads .env (python-dotenv does not override variables that are already set).
+for _var in ("DEMO_CONTROL_URL", "INVESTIGATOR_URL", "GEMINI_API_KEY"):
+    os.environ[_var] = ""
 
 import storage  # noqa: E402
 import graph as graph_mod  # noqa: E402

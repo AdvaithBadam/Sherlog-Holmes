@@ -213,7 +213,12 @@ Return a dict shaped like this. Missing fields get safe defaults, and unknown fi
 
 What the platform does with it:
 
-- **Reference check.** Every `evidence_id` in `root_cause` and `hypotheses` is resolved against stored telemetry. Ids that don't exist are shown as **Unverified**, never as valid.
+- **Reference check.** Every `evidence_id` in `root_cause` and `hypotheses` is resolved against stored telemetry and given one status:
+  - `verified`: the record exists and was in the evidence bundle.
+  - `verified_retrieved`: the record exists and the engine fetched it through `retrieve_evidence` / `POST /evidence/query`.
+  - `unsupplied`: the record exists, but the engine was never given it (shown as **Unverified**).
+  - `missing`: no such record (shown as **Unverified**).
+  In live mode, ids the engine lists in `verification.invalid_references` are also treated as unverified. Reports saved before this check show `verified_outside_bundle`.
 - **Unsupported claims.** A supported hypothesis without evidence, or a root cause that cites none, is listed under *Limitations*. Your own `verification` block is shown as well.
 - **Graph display.** `root_cause.service` gets the "Probable origin" ring and `failure_propagation` draws the red propagation path, but only after the investigation completes.
 - **Failures.** Timeouts (`INVESTIGATION_TIMEOUT_SECONDS`, 120), exceptions and non-dict results mark the investigation as failed. The error is shown, and the user can retry.
@@ -227,6 +232,8 @@ POST {INVESTIGATOR_URL}
 { "evidence_bundle": {…}, "evidence_query_url": "http://localhost:8000/evidence/query", "incident_id": "INC-001" }
 ```
 
+`evidence_query_url` is built from `PUBLIC_API_URL` (default `http://localhost:8000`); set it when the engine reaches the backend at another address.
+
 Respond with the report, either bare or as `{"report": {…}}`. To request more evidence, call:
 
 ```
@@ -234,6 +241,8 @@ POST http://localhost:8000/evidence/query
 { "incident_id": "INC-001", "service": "postgresql-pool", "type": "metric", "limit": 20 }
 -> { "count": 20, "records": [...] }
 ```
+
+Passing `incident_id` counts the request against that run's budget (`MAX_EVIDENCE_REQUESTS`) and logs it on the investigation; this applies only while an http-mode run is in progress. In live mode the engine uses the `retrieve_evidence` callback instead.
 
 ### Testing your module without the dashboard
 

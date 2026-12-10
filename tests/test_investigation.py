@@ -193,3 +193,44 @@ def test_replay_rejects_paths_outside_data():
 def test_normalize_report_rejects_non_objects():
     with pytest.raises(ValueError):
         investigation_adapter.normalize_report(["not", "a", "dict"], "INC-1")
+
+
+def test_evidence_budget_released_after_run(pool_dataset):
+    body, inc = _investigate(pool_dataset)
+    assert body["investigation"]["status"] == "completed"
+    assert inc["id"] not in investigation_adapter.manager.budgets
+    assert investigation_adapter.manager.budget_for(inc["id"]) is None
+
+
+def test_http_mode_callback_url_uses_public_api_url(monkeypatch):
+    sent = {}
+
+    class FakeResponse:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"report": {"summary": "ok"}}
+
+    class FakeClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def post(self, url, json):
+            sent.update(url=url, body=json)
+            return FakeResponse()
+
+    monkeypatch.setattr(settings, "investigator_url", "http://engine.test/investigate")
+    monkeypatch.setattr(settings, "public_api_url", "http://sherlog.test:8010")
+    monkeypatch.setattr(investigation_adapter.httpx, "AsyncClient", FakeClient)
+    budget = investigation_adapter.EvidenceBudget({"evidence_requests": []})
+    out = asyncio.run(investigation_adapter._call_engine("http", {"incident_id": "INC-001"}, budget))
+    assert out == {"summary": "ok"}
+    assert sent["url"] == "http://engine.test/investigate"
+    assert sent["body"]["evidence_query_url"] == "http://sherlog.test:8010/evidence/query"
