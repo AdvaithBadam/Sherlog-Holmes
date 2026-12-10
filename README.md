@@ -6,69 +6,77 @@ CODERED'26, Track 01 (Niveus Solutions, PS02), team DoomBots.
 
 | Part | Owner | Location |
 |---|---|---|
-| Core backend, detection, dependency graph, evidence retrieval, dashboard | Person 2 | `backend/` (except the two files below), `frontend/`, `tools/`, `tests/` |
-| Gemini investigation engine | Advaith | `backend/investigator.py`, `backend/verifier.py` |
+| Core backend, detection, dependency graph, evidence retrieval, dashboard | Person 2 | `backend/` (except the Gemini engine), `frontend/`, `tools/`, `tests/` |
+| Gemini investigation engine | Advaith | `backend/investigator.py` |
 | Demo microservices, PostgreSQL, fault injection, traffic | Person 3 | `demo/`, `docker-compose.yml` |
 
 The integration contracts for both teammates are in **[docs/CONTRACTS.md](docs/CONTRACTS.md)**.
 
 ---
 
-## Quick start
+## Windows prototype rehearsal
 
-You need Python 3.9 or newer and Node.js 18 or newer.
+Use 64-bit CPython 3.13 alongside your system Python 3.14. The pinned Pydantic Core
+2.27.2 has a Windows CPython 3.13 wheel. The demo image supplies its own Python 3.12.
+Use Node 22 and start each terminal in the repository root.
 
-### 1. Backend (FastAPI, port 8000)
+**Backend terminal** (PowerShell). Select the installed CPython interpreter explicitly.
+Enter the key at the masked prompt. The key stays in this terminal's process environment.
 
-```bash
-cd backend
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-uvicorn main:app --port 8000
+```powershell
+$python = "$env:LOCALAPPDATA\Python\pythoncore-3.13-64\python.exe"
+if (Test-Path $python) { & $python -m venv .venv } else { py -3.13 -m venv .venv }
+.\.venv\Scripts\python.exe -m pip install -r backend/requirements.txt
+$env:GEMINI_API_KEY = [System.Net.NetworkCredential]::new('', (Read-Host 'Gemini API key' -AsSecureString)).Password
+$env:GEMINI_MODEL = 'gemini-3.8-flash'
+$env:INVESTIGATION_MODE = 'live'
+.\.venv\Scripts\python.exe -m uvicorn main:app --app-dir backend --host 0.0.0.0 --port 8000
 ```
 
-API docs: <http://localhost:8000/docs>
+Use the host binding above on a trusted demo network so Docker Desktop containers can reach the receiver.
+For an offline rehearsal, skip the key prompt, set `$env:INVESTIGATION_MODE = 'mock'` and start the same server.
+The dashboard labels that mode as a heuristic. Changing modes in the environment requires a backend restart.
 
-### 2. Frontend (Next.js, port 3000)
+**Dashboard terminal**
 
-```bash
+```powershell
 cd frontend
-npm install
-npm run dev
+npm.cmd ci
+npm.cmd run dev
 ```
 
-Dashboard: <http://localhost:3000>. If the backend runs elsewhere, set `NEXT_PUBLIC_API_URL` (for example in `frontend/.env.local`).
+Open http://localhost:3000. For the recorded demo, open **Demo controls**, choose
+`demo/recordings/full_incident.jsonl`, choose **2?**, and start replay. After replay
+finishes (about 32 seconds), select the new incident and click **Investigate**.
+Check the Gemini mode label, hypotheses, propagation and individual evidence records.
+The shipped recording has insufficient pre-incident request baseline for a measured change.
 
-### 3. Telemetry
+**Live microservices**. Use a separate run after the previous incident resolves.
+The Compose default sends telemetry to `http://host.docker.internal:8000/telemetry`.
+Keep `TELEMETRY_HTTP_ENABLED=true` and verify the dashboard receives live records.
+In another PowerShell terminal run:
 
-Pick one of these:
-
-- **Synthetic telemetry (no Docker needed).** Healthy for 45 s, then connection-pool exhaustion, then recovery:
-
-  ```bash
-  python3 tools/simulate.py --live --scenario pool_exhaustion
-  ```
-
-  Also available: `--scenario auth_failure` (a different root cause) and `--scenario healthy`.
-
-- **Replay a recorded dataset.** In the dashboard, open *Demo controls → Replay recorded telemetry*, or run:
-
-  ```bash
-  curl -X POST localhost:8000/replay -H 'Content-Type: application/json' -d '{"dataset":"sample_pool_exhaustion.jsonl","speed":2}'
-  ```
-
-- **Person 3's demo environment.** Point its telemetry exporter at `POST http://localhost:8000/telemetry`.
-
-When an incident appears, select **Investigate**.
-
-### 4. Tests
-
-```bash
-backend/.venv/bin/python -m pytest tests -q
+```powershell
+cd demo
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
+docker desktop start
+docker compose up --build -d --wait
+docker compose exec -T gateway python scripts/run_demo.py --healthy 90 --fault 24 --recovery 18
 ```
 
----
+This CLI generates real traffic, injects the pool fault and releases held connections.
+Select the new incident and investigate as above. More manual fault and traffic controls are in [the demo guide](demo/README.md).
+
+**Provider troubleshooting**. For HTTP 400/401/403 check the key, project and model access.
+For 404 select a model enabled for the project via `GEMINI_MODEL`. For 429 check the project's
+quota and wait for its rate limit to clear. For a timeout, check connectivity and
+`INVESTIGATION_TIMEOUT_SECONDS` (default 120). Retry from the incident panel.
+Live mode surfaces provider and schema errors. The backend runs two structured reasoning stages
+with at most three scoped evidence requests of twenty records each. A verified reference
+confirms a supplied record exists in storage. Claim support still requires human review.
+
+Run the backend suite from the repository root with `.\.venv\Scripts\python.exe -m pytest -q tests`.
+Provider tests use simulated HTTP responses. A real provider rehearsal requires a valid key.
 
 ## Configuration
 
@@ -161,7 +169,3 @@ demo services ──POST /telemetry──► collector ─► SQLite (data/sherl
 | `data/sample_incident.json` | An example investigation report in the expected format |
 
 To regenerate the datasets: `python3 tools/simulate.py --scenario pool_exhaustion --out data/sample_pool_exhaustion.jsonl`.
-
-## Status
-
-The Status section of the latest hand-off notes covers what has been verified and what still waits on the teammates' components (the real exporter, the Gemini engine and the demo controller).

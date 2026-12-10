@@ -8,7 +8,8 @@ type Tab = "logs" | "metrics" | "traces" | "unverified";
 
 const VERIFY: Record<string, { text: string; color: string; title: string }> = {
   verified: { text: "Verified", color: "var(--ok)", title: "Record exists in stored telemetry and was part of the evidence bundle" },
-  verified_outside_bundle: {
+  verified_outside_bundle: { text: 'Stored', color: 'var(--ash)', title: 'Historical report: follow-up retrieval provenance unavailable' },
+  verified_retrieved: {
     text: "Verified, fetched later",
     color: "var(--ok)",
     title: "Record exists in stored telemetry; the engine retrieved it with a follow-up request",
@@ -131,7 +132,7 @@ export default function EvidenceBoard({ investigation, focusId }: { investigatio
           {ev.unverified.map((u) => (
             <li key={u.id} id={`ev-${u.id}`} className="flex items-center justify-between px-3 py-1.5 text-[12.5px]">
               <span className="font-mono text-parchment">{u.id}</span>
-              <span className="text-bad">Cited by the investigation, but no such telemetry record exists</span>
+              <span className="text-bad">{u.verification === "unsupplied" ? "Stored record was not supplied to the investigator" : "Cited telemetry record was not found"}</span>
             </li>
           ))}
         </ul>

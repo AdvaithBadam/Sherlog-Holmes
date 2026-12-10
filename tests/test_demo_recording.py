@@ -67,3 +67,24 @@ def test_exporter_style_single_object_posts_and_retries():
         # exporter retries after a timeout must not duplicate evidence
         assert client.post("/telemetry", json=recs[0]).json() == {"accepted": 0, "duplicates": 1, "rejected": []}
     assert len(get_storage().query_telemetry(limit=None)) == 50
+
+def test_numeric_uuid_round_trip_through_bundle_and_citation():
+    records = _records()
+    eid = "cca0867b-eec3-412f-9233-261527320163"
+    row = next(r for r in records if r["id"] == eid)
+    row["attributes"]["password"] = "private-test-marker"
+    run_dataset(records, tail=45)
+    inc, = get_storage().list_incidents()
+    assert get_storage().get_telemetry(eid)["id"] == eid
+    bundle = retrieval.build_evidence_bundle(inc)
+    assert eid in retrieval.all_evidence_ids(bundle)
+    report = investigation_adapter.normalize_report({"root_cause": {"evidence_ids": [eid]}}, inc["id"])
+    assert investigation_adapter.check_references(report, retrieval.all_evidence_ids(bundle))["verified"] == [eid]
+    with TestClient(main.app) as client:
+        public = client.get("/evidence/" + eid).json()
+        assert client.get("/evidence/" + public["id"]).status_code == 200
+        assert all(public[k] == row[k] for k in ("id", "trace_id", "span_id", "parent_span_id"))
+        assert "private-test-marker" not in json.dumps(public)
+    numeric = "1234567890123456"
+    for k in ("id", "trace_id", "span_id", "parent_span_id"):
+        assert retrieval.clean({k: numeric})[k] == numeric
