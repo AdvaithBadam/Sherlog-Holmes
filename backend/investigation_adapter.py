@@ -262,7 +262,6 @@ class InvestigationManager:
 
         def mark(inc: Dict[str, Any]) -> None:
             inc.pop("investigation_error", None)
-            inc.pop("probable_root_cause", None)
             inc["investigation_status"] = "running"
             inc["investigation_id"] = inv["id"]
             inc["investigation_mode"] = mode

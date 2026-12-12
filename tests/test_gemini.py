@@ -112,9 +112,47 @@ def test_provider_errors_do_not_expose_response(status):
     async def run():
         async with httpx.AsyncClient(transport=httpx.MockTransport(
                 lambda req: httpx.Response(status, text="secret-marker"))) as client:
-            client.deadline = 0
-            client.retry_used = False
+            client.deadline = engine.time.monotonic() + 30
+            client.retries = 2
             with pytest.raises((RuntimeError, ValueError)) as error:
                 await engine._generate(client, "https://example.test", "plan", {}, engine.Plan)
             assert "secret-marker" not in str(error.value)
+    asyncio.run(run())
+
+@pytest.mark.parametrize("statuses,fallback,expected", [
+    ([503, 200], "", ["primary", "primary"]),
+    ([429, 500, 200], "backup", ["primary", "primary", "backup"]),
+    ([502, 503, 504], "", ["primary"] * 3),
+    ([401], "backup", ["primary"]),
+    ([400], "backup", ["primary"]),
+])
+def test_provider_backoff_and_fallback(monkeypatch, statuses, fallback, expected):
+    import time
+    calls, delays = [], []
+    async def sleep(delay):
+        delays.append(delay)
+    monkeypatch.setattr(engine.asyncio, "sleep", sleep)
+    monkeypatch.setattr(engine.random, "uniform", lambda *_: 0)
+    def handler(req):
+        calls.append(req.url.path.split("/")[-1].split(":")[0])
+        return httpx.Response(statuses[len(calls)-1], headers={"Retry-After": "3"})
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            client.deadline = time.monotonic() + 60
+            client.fallback_model = fallback
+            response = await engine._request(client, "https://example.test/models/primary:generateContent", {})
+            assert response.status_code == statuses[-1]
+    asyncio.run(run())
+    assert calls == expected
+    assert delays == [3] * (len(expected)-1)
+
+
+def test_retry_after_exceeds_budget(monkeypatch):
+    import time
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(
+                lambda req: httpx.Response(503, headers={"Retry-After": "120"}))) as client:
+            client.deadline = time.monotonic() + 15
+            await engine._request(client, "https://example.test/models/test:generateContent", {})
+            assert client.provider_requests == 1
     asyncio.run(run())
