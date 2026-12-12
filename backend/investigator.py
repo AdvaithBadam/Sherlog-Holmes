@@ -1,6 +1,9 @@
 """Bounded, in-process Gemini investigation using the existing evidence callback."""
 from __future__ import annotations
 
+import asyncio
+import random
+from email.utils import parsedate_to_datetime
 import json
 import os
 import re
@@ -83,6 +86,53 @@ remediation and explicitly identify missing evidence. Do not infer a measured ch
 a measured baseline. Never recommend destructive or automatic actions."""
 
 
+TRANSIENT = {429, 500, 502, 503, 504}
+
+
+def _retry_delay(response, retry_number):
+    delay = min(8, 2 ** retry_number) + random.uniform(0, 0.5)
+    header = response.headers.get("Retry-After")
+    if header:
+        try:
+            retry_after = float(header)
+        except ValueError:
+            try:
+                retry_after = parsedate_to_datetime(header).timestamp() - time.time()
+            except (ValueError, TypeError, OverflowError):
+                retry_after = 0
+        delay = max(delay, retry_after)
+    return delay
+
+
+async def _request(client, url, body):
+    # Two extra attempts total across both stages, including a configured fallback.
+    while True:
+        remaining = client.deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError("Gemini investigation deadline exceeded")
+        client.timeout = httpx.Timeout(min(55, remaining))
+        actual_url = url
+        if getattr(client, "fallback_active", False):
+            actual_url = url.rsplit("/", 1)[0] + "/" + client.fallback_model + ":generateContent"
+        client.provider_requests = getattr(client, "provider_requests", 0) + 1
+        try:
+            response = await asyncio.wait_for(client.post(actual_url, json=body), remaining)
+        except (httpx.RequestError, asyncio.TimeoutError):
+            raise RuntimeError("Gemini network request failed or timed out") from None
+        client.last_model = actual_url.rsplit("/", 1)[1].split(":")[0]
+        retries = getattr(client, "retries", 0)
+        if response.status_code not in TRANSIENT or retries >= 2:
+            return response
+        delay = _retry_delay(response, retries)
+        if delay + 5 >= client.deadline - time.monotonic():
+            return response
+        # First retry uses the configured model. The second can use an explicit fallback.
+        if retries == 1 and getattr(client, "fallback_model", ""):
+            client.fallback_active = True
+        client.retries = retries + 1
+        await asyncio.sleep(delay)
+
+
 async def _generate(client, url, instruction, data, schema):
     payload = json.dumps(data, separators=(",", ":"), allow_nan=False)
     if len(payload.encode()) > 256_000:
@@ -93,15 +143,7 @@ async def _generate(client, url, instruction, data, schema):
         "generationConfig": {"responseMimeType": "application/json",
                              "responseJsonSchema": schema.model_json_schema()},
     }
-    try:
-        response = await client.post(url, json=body)
-        # Share a single retry across both reasoning stages.
-        if (response.status_code in (502, 503, 504) and not client.retry_used
-                and time.monotonic() + 5 < client.deadline):
-            client.retry_used = True
-            response = await client.post(url, json=body)
-    except httpx.RequestError:
-        raise RuntimeError("Gemini network request failed or timed out") from None
+    response = await _request(client, url, body)
     if not response.is_success:
         guidance = {400: "check API key, model and schema", 401: "check API key",
                     403: "check key permissions", 404: "check GEMINI_MODEL",
@@ -213,7 +255,8 @@ async def investigate_incident(evidence_bundle: dict, retrieve_evidence) -> dict
     if not key:
         raise RuntimeError("Set GEMINI_API_KEY for live investigations")
     model = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
-    if not re.fullmatch(r"[a-zA-Z0-9.-]+", model):
+    fallback = os.getenv("GEMINI_FALLBACK_MODEL", "").strip()
+    if any(not re.fullmatch(r"[a-zA-Z0-9.-]+", name) for name in (model, fallback) if name):
         raise ValueError("Invalid GEMINI_MODEL")
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     b = evidence_bundle
@@ -223,8 +266,10 @@ async def investigate_incident(evidence_bundle: dict, retrieve_evidence) -> dict
     limitations = [] if baseline else ["Request baseline unavailable; no measured request-rate or latency comparison."]
     async with httpx.AsyncClient(headers={"x-goog-api-key": key}, timeout=min(55, settings.investigation_timeout_s)) as client:
         client.deadline = time.monotonic() + settings.investigation_timeout_s
-        client.retry_used = False
+        client.retries = 0
+        client.fallback_model = fallback
         plan = await _generate(client, url, PLAN, {"bundle": b, "limitations": limitations}, Plan)
+        stage_models = [client.last_model]
         if plan.incident_id != b["incident_id"] or any(h.service not in available for h in plan.hypotheses):
             raise ValueError("Gemini plan references an unknown incident or service")
         results = []
@@ -249,6 +294,9 @@ async def investigate_incident(evidence_bundle: dict, retrieve_evidence) -> dict
             results.append({"query": filters, "window": window, "returned": len(found), "new_records": additional})
         result = await _generate(client, url, FINAL, {"bundle": b, "plan": plan.model_dump(),
                                  "retrieval": results, "limitations": limitations}, Diagnosis)
+        stage_models.append(client.last_model)
     report = _verify(result.model_dump(), b, records)
+    report["engine"] = {"model": stage_models[-1], "stage_models": stage_models,
+                        "provider_requests": client.provider_requests}
     report["limitations"].extend(limitations)
     return report

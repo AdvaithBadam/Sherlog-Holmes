@@ -234,3 +234,32 @@ def test_http_mode_callback_url_uses_public_api_url(monkeypatch):
     assert out == {"summary": "ok"}
     assert sent["url"] == "http://engine.test/investigate"
     assert sent["body"]["evidence_query_url"] == "http://sherlog.test:8010/evidence/query"
+
+
+def test_successful_report_survives_running_and_failed_rerun(pool_dataset, monkeypatch):
+    body, inc = _investigate(pool_dataset)
+    original = body["investigation"]
+    incident_id = inc["id"]
+    async def fail(bundle, retrieve):
+        await asyncio.sleep(0.2)
+        raise RuntimeError("Provider temporarily unavailable")
+    monkeypatch.setitem(sys.modules, "investigator", types.SimpleNamespace(investigate_incident=fail))
+    with TestClient(main.app) as client:
+        path = f"/incidents/{incident_id}"
+        client.post(path + "/investigate?mode=live")
+        running = client.get(path).json()
+        assert running["investigating"]
+        assert running["successful_investigation"]["id"] == original["id"]
+        failed = _wait(client, incident_id)
+        assert failed["investigation"]["status"] == "failed"
+        assert failed["successful_investigation"]["report"] == original["report"]
+        assert client.get("/graph", params={"incident_id": incident_id}).json()["root_cause"] == original["report"]["root_cause"]["service"]
+        review = client.post(path + "/review", json={"decision": "approved", "investigation_id": original["id"]})
+        assert review.status_code == 200
+        assert review.json()["investigation_id"] == original["id"]
+        assert client.post(path + "/review", json={"decision": "approved", "investigation_id": "invalid"}).status_code == 409
+        client.post(path + "/investigate?mode=mock")
+        completed = _wait(client, incident_id)
+        assert completed["successful_investigation"]["id"] == completed["investigation"]["id"]
+        assert completed["successful_investigation"]["id"] != original["id"]
+        assert completed["reviews"][0]["investigation_id"] == original["id"]

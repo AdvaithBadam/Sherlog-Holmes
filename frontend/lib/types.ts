@@ -165,6 +165,7 @@ export interface Report {
   verification: { valid_references?: string[]; invalid_references?: string[]; unsupported_claims?: string[] };
   limitations: string[];
   mode: string;
+  extra?: { engine?: { model: string; stage_models: string[]; provider_requests: number } };
 }
 
 export interface Investigation {
@@ -228,6 +229,7 @@ export interface IncidentDetail {
   };
   investigating: boolean;
   investigation: Investigation | null;
+  successful_investigation?: Investigation | null;
   timeline: TimelineEvent[];
   reviews: Review[];
 }

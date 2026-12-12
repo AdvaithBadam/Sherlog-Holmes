@@ -119,8 +119,8 @@ def _latest_investigation(incident_id: str) -> Optional[Dict[str, Any]]:
 def _completed_report(incident_id: Optional[str]) -> Optional[Dict[str, Any]]:
     if not incident_id:
         return None
-    inv = get_storage().latest_investigation(incident_id)
-    if inv and inv.get("status") == "completed":
+    inv = get_storage().completed_investigation(incident_id)
+    if inv:
         return inv.get("report")
     return None
 
@@ -348,6 +348,24 @@ def _group_evidence(check: Optional[Dict[str, Any]]) -> Dict[str, List[Dict[str,
 def get_incident(incident_id: str) -> Dict[str, Any]:
     inc = _require_incident(incident_id)
     inv = _latest_investigation(incident_id)
+    successful = get_storage().completed_investigation(incident_id)
+    inv_out = _public_investigation(inv)
+    successful_out = _public_investigation(successful)
+    tw = inc.get("time_window_epoch") or {}
+    start = (tw.get("start") or inc["detected_epoch"]) - settings.baseline_s
+    end = max(tw.get("end") or 0, inc.get("last_signal_epoch") or 0) + 5
+    timeline = build_timeline(start, end, incident=inc, investigation=successful or inv)
+    return {
+        "incident": inc,
+        "investigating": investigation_adapter.manager.is_running(incident_id),
+        "investigation": inv_out,
+        "successful_investigation": successful_out,
+        "timeline": [{k: v for k, v in e.items() if k != "ts"} for e in timeline],
+        "reviews": get_storage().list_reviews(incident_id),
+    }
+
+
+def _public_investigation(inv):
     inv_out = None
     if inv:
         inv_out = {k: v for k, v in inv.items() if k not in ("bundle",)}
@@ -355,17 +373,7 @@ def get_incident(incident_id: str) -> Dict[str, Any]:
         inv_out["evidence"] = _group_evidence(check)
         if check:
             inv_out["evidence_check"] = {k: v for k, v in check.items() if k != "records"}
-    tw = inc.get("time_window_epoch") or {}
-    start = (tw.get("start") or inc["detected_epoch"]) - settings.baseline_s
-    end = max(tw.get("end") or 0, inc.get("last_signal_epoch") or 0) + 5
-    timeline = build_timeline(start, end, incident=inc, investigation=inv)
-    return {
-        "incident": inc,
-        "investigating": investigation_adapter.manager.is_running(incident_id),
-        "investigation": inv_out,
-        "timeline": [{k: v for k, v in e.items() if k != "ts"} for e in timeline],
-        "reviews": get_storage().list_reviews(incident_id),
-    }
+    return inv_out
 
 
 @app.get("/incidents/{incident_id}/evidence-bundle", tags=["incidents"])
@@ -408,8 +416,8 @@ def review(incident_id: str, body: ReviewRequest) -> Dict[str, Any]:
     """Record a human approve/reject decision on the recommended remediation.
     This only records the decision: it never executes infrastructure or database changes."""
     _require_incident(incident_id)
-    inv = get_storage().latest_investigation(incident_id)
-    if not inv or inv.get("status") != "completed":
+    inv = get_storage().completed_investigation(incident_id, body.investigation_id)
+    if not inv:
         raise HTTPException(409, "no completed investigation to review")
     recs = (inv.get("report") or {}).get("recommendations") or []
     if body.recommendation_index is not None and not (0 <= body.recommendation_index < len(recs)):

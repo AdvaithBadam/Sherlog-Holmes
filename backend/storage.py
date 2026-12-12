@@ -366,6 +366,18 @@ class Storage:
             ).fetchone()
         return json.loads(row["data"]) if row else None
 
+    def completed_investigation(self, incident_id: str, investigation_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT data FROM investigations WHERE incident_id = ? ORDER BY started_epoch DESC, rowid DESC",
+                (incident_id,),
+            ).fetchall()
+        for row in rows:
+            inv = json.loads(row["data"])
+            if inv.get("status") == "completed" and (investigation_id is None or inv["id"] == investigation_id):
+                return inv
+        return None
+
     # ------------------------------------------------------------------ reviews
     def add_review(self, incident_id: str, review: Dict[str, Any]) -> Dict[str, Any]:
         with self._lock:

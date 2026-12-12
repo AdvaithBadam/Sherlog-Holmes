@@ -205,3 +205,84 @@ demo services ──POST /telemetry──► collector ─► SQLite (data/sherl
 | `data/sample_incident.json` | An example investigation report in the expected format |
 
 To regenerate the datasets: `python3 tools/simulate.py --scenario pool_exhaustion --out data/sample_pool_exhaustion.jsonl`.
+
+## Reliability rehearsal commands
+
+The latest attempt remains available as `investigation`; the latest completed report is
+returned separately as `successful_investigation`. The dashboard preserves that report
+during running or failed retries and labels its original investigation ID and completion time.
+Reviews submit the displayed investigation ID, including when a newer attempt has failed.
+
+Gemini permits two extra HTTP attempts across both reasoning stages. Transient HTTP
+429, 500, 502, 503 and 504 responses use exponential backoff with jitter and respect
+Retry-After when the overall investigation deadline allows another attempt.
+Set optional `GEMINI_FALLBACK_MODEL` in `backend/.env` to enable a different model
+on the second retry. Verify that model in your project's model list before enabling it.
+The completed report records the actual models and HTTP request count under
+`report.extra.engine`; the dashboard displays the final model. Authentication and
+invalid-request failures are surfaced immediately. Provider availability can still prevent a run.
+
+From the repository root, use separate PowerShell terminals.
+
+Backend (loads `backend/.env` containing the key and model settings):
+
+```powershell
+$env:INVESTIGATION_MODE = 'live'
+.\.venv\Scripts\python.exe -m uvicorn main:app --app-dir backend --host 0.0.0.0 --port 8000
+```
+
+Frontend:
+
+```powershell
+cd frontend
+npm.cmd run dev
+```
+
+Replay and investigate (keep this terminal open for the polling loop):
+
+```powershell
+$api = 'http://localhost:8000'
+Invoke-RestMethod -Method Post "$api/replay" -ContentType 'application/json' -Body '{"dataset":"demo/recordings/full_incident.jsonl","speed":2}'
+do { Start-Sleep 1; $replay = Invoke-RestMethod "$api/replay/status" } while ($replay.running)
+$incident = (Invoke-RestMethod "$api/incidents").incidents[0].id
+Invoke-RestMethod -Method Post "$api/incidents/$incident/investigate?mode=live"
+do { Start-Sleep 1; $case = Invoke-RestMethod "$api/incidents/$incident" } while ($case.investigating)
+$case.investigation | Select-Object id,mode,status,duration_ms,error
+```
+
+Open http://localhost:3000 and select the same incident. Inspect hypotheses, evidence,
+the actual model, limitations and the recovery status. To explicitly use the offline
+heuristic, substitute `?mode=mock` in the investigation command. To make dashboard
+buttons use mock mode, restart the backend with `$env:INVESTIGATION_MODE = 'mock'`.
+
+Docker startup and continuous traffic:
+
+```powershell
+cd demo
+docker desktop start
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
+docker compose up --build -d --wait
+docker compose exec -T gateway python scripts/traffic_generator.py --rate 3 --duration 180
+```
+
+After at least 90 seconds of healthy traffic, use another terminal to inject the fault:
+
+```powershell
+Invoke-RestMethod -Method Post http://localhost:8004/fault/inject
+```
+
+Wait for the new incident in the dashboard and click Investigate. Reset while traffic
+continues so recovery produces fresh evidence:
+
+```powershell
+Invoke-RestMethod -Method Post http://localhost:8004/fault/reset
+Invoke-RestMethod http://localhost:8004/fault/status
+```
+
+Stop the application by pressing Ctrl+C in the backend and frontend terminals.
+Stop the containers while retaining their database and recordings:
+
+```powershell
+cd demo
+docker compose stop
+```
