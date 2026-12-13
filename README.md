@@ -227,6 +227,8 @@ The dashboard always shows which modes are active: live, simulated or replayed t
 
 ## Reference
 
+Integration contracts between the parts live in [docs/CONTRACTS.md](docs/CONTRACTS.md).
+
 | Module | Responsibility |
 |---|---|
 | `backend/collector.py` | Validates and normalizes telemetry: missing fields, aliases, timestamps, duplicates, batch limits |
@@ -362,14 +364,3 @@ Stop the containers while retaining their database and recordings:
 cd demo
 docker compose stop
 ```
-
----
-
-## Team
-
-| | Contributor | Built |
-|---|---|---|
-| <img src="https://github.com/AdvaithBadam.png" width="48" alt=""> | [**AdvaithBadam**](https://github.com/AdvaithBadam) | Gemini investigation engine and verifier, demo microservices, PostgreSQL pool, fault injection and traffic generation |
-| <img src="https://github.com/Sushanthimself.png" width="48" alt=""> | [**Sushanthimself**](https://github.com/Sushanthimself) | Core backend (ingestion, detection, dependency graph, evidence retrieval, investigation adapter) and the dashboard |
-
-Integration contracts between the parts live in [docs/CONTRACTS.md](docs/CONTRACTS.md).
