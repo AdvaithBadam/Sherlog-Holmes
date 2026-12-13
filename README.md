@@ -1,20 +1,151 @@
-# Sherlog Holmes
+<div align="center">
 
-**From symptoms to source.** Sherlog Holmes investigates incidents in cloud-native microservices. It collects logs, metrics and distributed traces, detects abnormal behaviour, maps service dependencies, retrieves targeted evidence and asks an AI investigation engine for the probable root cause. The dashboard then shows that diagnosis together with the evidence behind it.
+# 🔍 Sherlog Holmes
 
-CODERED'26, Track 01 (Niveus Solutions, PS02), team DoomBots.
+**From symptoms to source.**
 
-| Part | Owner | Location |
-|---|---|---|
-| Core backend, detection, dependency graph, evidence retrieval, dashboard | Person 2 | `backend/` (except the Gemini engine), `frontend/`, `tools/`, `tests/` |
-| Gemini investigation engine | Advaith | `backend/investigator.py` |
-| Demo microservices, PostgreSQL, fault injection, traffic | Person 3 | `demo/`, `docker-compose.yml` |
+AI-assisted root-cause analysis for cloud-native microservices.<br>
+Sherlog Holmes watches logs, metrics and traces, spots the incident, follows the dependency graph to the evidence that matters, and asks Gemini to explain what actually broke.
 
-The integration contracts for both teammates are in **[docs/CONTRACTS.md](docs/CONTRACTS.md)**.
+CODERED'26 · Track 01 (Niveus Solutions, PS02) · Team DoomBots
+
+</div>
+
+![Sherlog Holmes dashboard during a live incident](docs/screenshots/dashboard.png)
 
 ---
 
-## Windows prototype rehearsal
+## The problem
+
+When a checkout page starts throwing 502s, the alert fires on the **API Gateway**, the service users talk to. The real cause is usually several hops away: a saturated database pool, an expired signing key, a slow downstream call. Engineers lose the first stretch of an outage scrolling through thousands of log lines from every service, trying to work out which red graph came first.
+
+Sherlog Holmes does that legwork. It separates the **symptom** (where users feel it) from the **probable origin** (where it started) and shows the evidence for every step of the reasoning.
+
+## What you see
+
+### 1. A live view of every service
+
+The dashboard above polls the backend every two seconds. Each service card shows its health from the last 30 seconds of telemetry: error rate, latency and, for the database, connection-pool utilization. When a detection rule trips, an incident appears on the right with its severity and the user-facing service that raised it. The charts at the bottom mark the moment of detection.
+
+### 2. The diagnosis drawn onto the graph
+
+![Dependency graph with the failure path highlighted](docs/screenshots/diagnosis-graph.png)
+
+After you click **Investigate**, the probable origin is outlined in brass and the failure path is drawn as a red thread back up to the gateway. Here the pool exhausted, Order Service timed out waiting for connections, and the gateway returned 502/503s.
+
+### 3. A root cause you can check
+
+![Probable root cause and failure propagation](docs/screenshots/root-cause.png)
+
+The case panel states the probable root cause, the engine's reported confidence and how many cited evidence records were verified against storage. It is always labelled **pending human review**. The propagation strip reads left to right from origin to symptom. Graph-guided retrieval sent the model **57 of 2,089 records** from the incident window, about 97% fewer tokens than dumping everything.
+
+### 4. Hypotheses and a timeline built from telemetry
+
+![Hypotheses considered and incident timeline](docs/screenshots/hypotheses-timeline.png)
+
+The engine lists every hypothesis it weighed, marks each as supported, rejected or inconclusive, and links the evidence ids behind it. The timeline next to it is built straight from stored telemetry, not from the model, so you can see the order of events for yourself.
+
+### 5. Evidence, remediation and a human decision
+
+![Evidence board, remediation and limitations](docs/screenshots/evidence-remediation.png)
+
+The evidence board groups cited records into logs, metrics and traces. Any id the model cites that does not exist in storage is flagged as **Unverified**. The engine suggests remediation steps and lists its own limitations. **Approve** and **Reject** only record a decision. Sherlog Holmes never executes anything.
+
+---
+
+## How it works
+
+An incident flows through six stages, from raw telemetry to a reviewed diagnosis.
+
+**1. Collect.** The demo microservices (API Gateway, Auth, User, Order and a PostgreSQL pool) send logs, metrics and OpenTelemetry-style spans to `POST /telemetry`. The collector validates and normalizes every record (field aliases, timestamps, duplicates), redacts credentials and personal data, and stores it in SQLite.
+
+**2. Detect.** Every two seconds the detector checks a rolling 30-second window against four rules: error rate, latency, connection-pool utilization and consecutive failures. Related signals within two minutes are grouped into one incident. The affected service is the alerting service closest to the user, never a guess about the cause. The detector is never told which fault was injected.
+
+**3. Map dependencies.** A NetworkX graph combines the known topology with edges learned from distributed traces, so the system knows that the gateway calls Order Service, which calls the database.
+
+**4. Retrieve evidence.** Instead of sending the model everything, Sherlog Holmes walks the graph from the symptom downstream. It pulls failed traces, error logs and anomalous metrics from the services on that path, adds a little healthy context for comparison, deduplicates and compares against the pre-incident baseline. The result is a compact **evidence bundle**.
+
+**5. Investigate.** The bundle goes to the investigation engine, which runs Gemini in two structured reasoning stages. If the model needs more, it can call `retrieve_evidence()` for up to three scoped follow-up queries (the request appears under *Additional evidence requested by the engine*). Its output is a structured report: root cause, propagation path, hypotheses, cited evidence, remediation and limitations. A transparent heuristic `mock` mode runs fully offline and is clearly labelled as such.
+
+**6. Verify and review.** Every evidence id in the report is checked against stored telemetry. The dashboard renders the diagnosis on the graph and waits for a human to approve or reject it.
+
+```text
+demo services ──POST /telemetry──► collector ─► SQLite (data/sherlog.db)
+                                     │ validate, normalize, dedupe, redact
+                                     ▼
+                     detector (every 2 s, rolling 30 s window)
+                     error rate │ latency │ pool utilization │ consecutive failures
+                                     │ groups related signals into one incident
+                                     ▼
+                     dependency graph (NetworkX: predefined + learned from traces)
+                                     ▼
+          graph-guided evidence retrieval ─► evidence bundle ─► investigation engine
+          (failed traces, focus vs. healthy context,             (mock │ Gemini │ HTTP)
+           dedup, baseline comparison, redaction)                     │ may call retrieve_evidence()
+                                     ▲                                ▼
+                                     └──── reference check ◄──── report
+                                                  ▼
+                       dashboard (polls /dashboard every 2 s)
+```
+
+
+---
+
+## Quick start
+
+You need Python 3.9+ (3.13 on Windows), Node 22, and optionally Docker Desktop for the live microservices. Start each terminal in the repository root.
+
+**Fastest path (no API key, no Docker):**
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r backend/requirements.txt
+INVESTIGATION_MODE=mock .venv/bin/python -m uvicorn main:app --app-dir backend --port 8000
+```
+
+```bash
+cd frontend && npm ci && npm run dev
+```
+
+Open http://localhost:3000, click **Demo controls**, replay `demo/recordings/full_incident.jsonl` at **2× real time**, then select the incident and click **Investigate**. For the real Gemini engine, set `GEMINI_API_KEY` and `INVESTIGATION_MODE=live` before starting the backend.
+
+### macOS / Linux
+
+The same steps in bash or zsh. Python 3.9 or newer works with the pinned requirements; use Node 22.
+Start each terminal in the repository root.
+
+**Backend terminal.** The key is read without echoing and stays in this terminal's environment.
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r backend/requirements.txt
+printf 'Gemini API key: '; read -rs GEMINI_API_KEY; echo; export GEMINI_API_KEY
+export GEMINI_MODEL=gemini-3.8-flash INVESTIGATION_MODE=live
+.venv/bin/python -m uvicorn main:app --app-dir backend --host 0.0.0.0 --port 8000
+```
+
+For an offline rehearsal, skip the key line and use `export INVESTIGATION_MODE=mock`.
+
+**Dashboard terminal**
+
+```bash
+cd frontend
+npm ci
+npm run dev
+```
+
+Then follow the replay and investigation steps from the Quick start. For the live microservices:
+
+```bash
+cd demo
+[ -f .env ] || cp .env.example .env
+docker compose up --build -d --wait
+docker compose exec -T gateway python scripts/run_demo.py --healthy 90 --fault 24 --recovery 18
+```
+
+Docker Desktop must be running first. Run the backend suite with `.venv/bin/python -m pytest -q tests`.
+
+### Windows (PowerShell)
 
 Use 64-bit CPython 3.13 alongside your system Python 3.14. The pinned Pydantic Core
 2.27.2 has a Windows CPython 3.13 wheel. The demo image supplies its own Python 3.12.
@@ -78,42 +209,6 @@ confirms a supplied record exists in storage. Claim support still requires human
 Run the backend suite from the repository root with `.\.venv\Scripts\python.exe -m pytest -q tests`.
 Provider tests use simulated HTTP responses. A real provider rehearsal requires a valid key.
 
-## macOS / Linux rehearsal
-
-The same steps in bash or zsh. Python 3.9 or newer works with the pinned requirements; use Node 22.
-Start each terminal in the repository root.
-
-**Backend terminal.** The key is read without echoing and stays in this terminal's environment.
-
-```bash
-python3 -m venv .venv
-.venv/bin/python -m pip install -r backend/requirements.txt
-printf 'Gemini API key: '; read -rs GEMINI_API_KEY; echo; export GEMINI_API_KEY
-export GEMINI_MODEL=gemini-3.8-flash INVESTIGATION_MODE=live
-.venv/bin/python -m uvicorn main:app --app-dir backend --host 0.0.0.0 --port 8000
-```
-
-For an offline rehearsal, skip the key line and use `export INVESTIGATION_MODE=mock`.
-
-**Dashboard terminal**
-
-```bash
-cd frontend
-npm ci
-npm run dev
-```
-
-Then follow the same replay and investigation steps as above. For the live microservices:
-
-```bash
-cd demo
-[ -f .env ] || cp .env.example .env
-docker compose up --build -d --wait
-docker compose exec -T gateway python scripts/run_demo.py --healthy 90 --fault 24 --recovery 18
-```
-
-Docker Desktop must be running first. Run the backend suite with `.venv/bin/python -m pytest -q tests`.
-
 ## Configuration
 
 Copy `.env.example` to `.env` in the repo root. The settings you'll most likely change:
@@ -121,7 +216,7 @@ Copy `.env.example` to `.env` in the repo root. The settings you'll most likely 
 | Variable | Default | Meaning |
 |---|---|---|
 | `INVESTIGATION_MODE` | `mock` | `mock` uses the built-in heuristic (no AI). `live` calls `backend/investigator.py`. `http` posts to `INVESTIGATOR_URL`. |
-| `DEMO_CONTROL_URL` | empty | Base URL of Person 3's controller. Enables the demo buttons. |
+| `DEMO_CONTROL_URL` | empty | Base URL of the demo controller. Enables the demo buttons. |
 | `ERROR_RATE_THRESHOLD`, `LATENCY_THRESHOLD_MS`, `POOL_UTILIZATION_THRESHOLD`, `CONSECUTIVE_FAILURES_THRESHOLD` | 0.10, 1000, 90, 5 | Detection thresholds |
 | `DETECTION_WINDOW_SECONDS` | 30 | Rolling window for detection and service health |
 | `INCIDENT_MERGE_SECONDS`, `RESOLVE_AFTER_SECONDS` | 120, 30 | Grouping and auto-resolution of incidents |
@@ -130,26 +225,7 @@ The dashboard always shows which modes are active: live, simulated or replayed t
 
 ---
 
-## How it works
-
-```text
-demo services ──POST /telemetry──► collector ─► SQLite (data/sherlog.db)
-                                     │ validate, normalize, dedupe, redact
-                                     ▼
-                     detector (every 2 s, rolling 30 s window)
-                     error rate │ latency │ pool utilization │ consecutive failures
-                                     │ groups related signals into one incident
-                                     ▼
-                     dependency graph (NetworkX: predefined + learned from traces)
-                                     ▼
-          graph-guided evidence retrieval ─► evidence bundle ─► investigation engine
-          (failed traces, focus vs. healthy context,             (mock │ Gemini │ HTTP)
-           dedup, baseline comparison, redaction)                     │ may call retrieve_evidence()
-                                     ▲                                ▼
-                                     └──── reference check ◄──── report
-                                                  ▼
-                       dashboard (polls /dashboard every 2 s)
-```
+## Reference
 
 | Module | Responsibility |
 |---|---|
@@ -164,7 +240,7 @@ demo services ──POST /telemetry──► collector ─► SQLite (data/sherl
 | `backend/investigation_adapter.py` | Runs the engine (mock, live or http), with timeouts, a cap on evidence requests and report normalization; checks every cited evidence id |
 | `backend/mock_investigator.py` | Transparent heuristic that stands in for the AI engine (clearly labelled) |
 | `backend/replay.py` | Replays JSONL datasets through the ingestion pipeline |
-| `backend/demo_proxy.py` | Forwards demo control buttons to Person 3's controller |
+| `backend/demo_proxy.py` | Forwards demo control buttons to the demo controller |
 | `tools/simulate.py` | Synthetic telemetry generator and dataset writer |
 
 ### Design rules
@@ -205,3 +281,14 @@ demo services ──POST /telemetry──► collector ─► SQLite (data/sherl
 | `data/sample_incident.json` | An example investigation report in the expected format |
 
 To regenerate the datasets: `python3 tools/simulate.py --scenario pool_exhaustion --out data/sample_pool_exhaustion.jsonl`.
+
+---
+
+## Team
+
+| | Contributor | Built |
+|---|---|---|
+| <img src="https://github.com/AdvaithBadam.png" width="48" alt=""> | [**AdvaithBadam**](https://github.com/AdvaithBadam) | Gemini investigation engine and verifier, demo microservices, PostgreSQL pool, fault injection and traffic generation |
+| <img src="https://github.com/Sushanthimself.png" width="48" alt=""> | [**Sushanthimself**](https://github.com/Sushanthimself) | Core backend (ingestion, detection, dependency graph, evidence retrieval, investigation adapter) and the dashboard |
+
+Integration contracts between the parts live in [docs/CONTRACTS.md](docs/CONTRACTS.md).
