@@ -1,6 +1,6 @@
-<div align="center">
+<div>
 
-# 🔍 Sherlog Holmes
+# Sherlog Holmes
 
 **From symptoms to source.**
 
