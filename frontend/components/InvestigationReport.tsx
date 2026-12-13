@@ -56,7 +56,7 @@ function RootCause({ report, inv, reviewed }: { report: Report; inv: Investigati
           Evidence <span className="text-parchment">{rcIds.length - missing} verified</span>
           {missing > 0 && <span className="text-bad">, {missing} unverified</span>}
         </span>
-        <span>{MODE_TEXT[report.mode] ?? report.mode}</span>
+        <span>{MODE_TEXT[report.mode] ?? report.mode}{report.extra?.engine?.model ? ` / ${report.extra.engine.model}` : ""}</span>
       </div>
       {report.summary && <p className="mt-3 max-w-[72ch] border-t border-line pt-3 text-[13.5px] leading-relaxed text-ash">{report.summary}</p>}
     </section>
@@ -147,14 +147,14 @@ function Remediation({ incidentId, report, detail, onReviewed }: { incidentId: s
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const reviews = detail.reviews.filter((r) => r.investigation_id === detail.investigation?.id && r.recommendation_index === null);
+  const reviews = detail.reviews.filter((r) => r.investigation_id === (detail.successful_investigation ?? detail.investigation)?.id && r.recommendation_index === null);
   const last = reviews[reviews.length - 1];
 
   async function decide(decision: "approved" | "rejected") {
     setBusy(true);
     setErr(null);
     try {
-      await post(`/incidents/${incidentId}/review`, { decision, comment: comment || null, reviewer: "on-call engineer" });
+      await post(`/incidents/${incidentId}/review`, { investigation_id: (detail.successful_investigation ?? detail.investigation)?.id, decision, comment: comment || null, reviewer: "on-call engineer" });
       setComment("");
       onReviewed();
     } catch (e) {
@@ -270,7 +270,8 @@ export default function InvestigationReport({
   if (!data) return <div className="panel p-5 text-[13px] text-ash">Loading {incidentId}…</div>;
 
   const inc = data.incident;
-  const inv = data.investigation;
+  const attempt = data.investigation;
+  const inv = data.successful_investigation ?? attempt;
   const report = inv?.status === "completed" ? inv.report : null;
   const cited = new Set(Object.keys(inv?.evidence_check?.status ?? {}));
   const lastReview = data.reviews.filter((r) => r.investigation_id === inv?.id && r.recommendation_index === null).slice(-1)[0];
@@ -289,7 +290,7 @@ export default function InvestigationReport({
     }
   }
 
-  const running = data.investigating || inv?.status === "running";
+  const running = data.investigating || attempt?.status === "running";
 
   return (
     <div className="space-y-4">
@@ -321,11 +322,11 @@ export default function InvestigationReport({
         <section className="panel flex items-start gap-4 p-5" aria-live="polite">
           <span className="pulse mt-1 h-3 w-3 shrink-0 rounded-full" style={{ background: "var(--brass)" }} />
           <div>
-            <p className="text-[14px] text-parchment">Investigating {inc.id} with the {MODE_TEXT[inv?.mode ?? ""] ?? inv?.mode}…</p>
+            <p className="text-[14px] text-parchment">Investigating {inc.id} with the {MODE_TEXT[attempt?.mode ?? ""] ?? attempt?.mode}…</p>
             <p className="mt-1 text-[12.5px] text-ash">
               Building a graph-guided evidence bundle, then waiting for the engine. Requests for more evidence appear below as they happen.
             </p>
-            {inv?.evidence_requests.map((r, i) => (
+            {attempt?.evidence_requests.map((r, i) => (
               <p key={i} className="mt-1 font-mono text-[11.5px] text-ash">
                 requested {Object.entries(r.filters).map(([k, v]) => `${k}=${String(v)}`).join(" ")}: {r.returned} records
               </p>
@@ -334,10 +335,10 @@ export default function InvestigationReport({
         </section>
       )}
 
-      {inv?.status === "failed" && !running && (
+      {attempt?.status === "failed" && !running && (
         <section className="panel p-5" style={{ borderColor: "var(--bad)" }}>
           <p className="text-[14px] text-parchment">The investigation didn&apos;t finish.</p>
-          <p className="mt-1 font-mono text-[12.5px] text-bad">{inv.error}</p>
+          <p className="mt-1 font-mono text-[12.5px] text-bad">{attempt.error}</p>
           <p className="mt-2 text-[12.5px] text-ash">
             Incident detection and telemetry are unaffected. Check the engine configuration (INVESTIGATION_MODE, Gemini API key) and retry.
           </p>
@@ -349,6 +350,13 @@ export default function InvestigationReport({
           Not investigated yet. Investigating collects failed traces, logs and metrics along the dependency graph for this incident window
           and asks the {MODE_TEXT[inc.investigation_mode ?? ""] ?? "investigation engine"} to identify where the failure started.
         </section>
+      )}
+
+      {report && inv && inv.id !== attempt?.id && (
+        <p className="panel p-3 text-[13px] text-ash">
+          Showing the earlier successful report {inv.id}, completed {inv.finished_at}.
+          {running ? " A new investigation is running." : " The latest attempt failed."}
+        </p>
       )}
 
       {report && inv && (
@@ -408,7 +416,7 @@ export default function InvestigationReport({
             <EvidenceBoard investigation={inv} focusId={focus} />
           </Section>
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-            <Remediation incidentId={inc.id} report={report} detail={data} onReviewed={() => mutate()} />
+            <Remediation key={inv.id} incidentId={inc.id} report={report} detail={data} onReviewed={() => mutate()} />
             <Limitations report={report} inv={inv} />
           </div>
         </>

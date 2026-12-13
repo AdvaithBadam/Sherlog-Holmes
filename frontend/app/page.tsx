@@ -109,8 +109,10 @@ export default function Home() {
               {data?.graph.root_cause ? (
                 <>
                   <span className="text-ash">
-                    Diagnosis for {data.graph.incident_id}: the failure started at{" "}
-                    <span style={{ color: "var(--brass)" }}>{svcName(data.graph.root_cause)}</span> and travelled along the red thread.{" "}
+                    Diagnosis for {data.graph.incident_id}: probable origin{" "}
+                    <span style={{ color: "var(--brass)" }}>{svcName(data.graph.root_cause)}</span>{data.graph.failure_propagation.length > 1
+                      ? ", with a probable failure propagation path supported by available evidence."
+                      : ". Insufficient evidence to establish a reliable failure propagation path."}{" "}
                   </span>
                 </>
               ) : null}

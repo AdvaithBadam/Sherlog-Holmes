@@ -71,6 +71,7 @@ class EvidenceQuery(BaseModel):
 
 
 class ReviewRequest(BaseModel):
+    investigation_id: Optional[str] = None
     decision: Literal["approved", "rejected"]
     reviewer: Optional[str] = "on-call engineer"
     comment: Optional[str] = None
