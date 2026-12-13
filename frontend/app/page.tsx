@@ -120,7 +120,7 @@ export default function Home() {
             </p>
           </section>
 
-          <div className="lg:h-[470px]">
+          <div className="min-w-0 lg:h-[470px]">
             <IncidentPanel
               incidents={data?.incidents}
               selected={selectedIncident}
@@ -137,12 +137,14 @@ export default function Home() {
         <MetricsCharts data={ts} error={tsError as Error | undefined} />
 
         {selectedIncident && (
+          <div id="case-report">
           <InvestigationReport
             key={selectedIncident}
             incidentId={selectedIncident}
             onInvestigate={investigate}
             startError={startError?.id === selectedIncident ? startError.message : null}
           />
+          </div>
         )}
       </main>
       {selectedService && <ServiceDrawer service={selectedService} onClose={() => setSelectedService(null)} />}

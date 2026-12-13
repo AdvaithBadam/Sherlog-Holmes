@@ -64,6 +64,9 @@ export interface IncidentSummary {
   investigation_id?: string | null;
   investigation_mode?: string;
   investigation_error?: string | null;
+  telemetry_available?: boolean;
+  stage?: "planning" | "diagnosis";
+  elapsed_s?: number;
   probable_root_cause?: { service: string; description: string; confidence: string } | null;
   resolved_at: string | null;
   time_window: { start: string; end: string };

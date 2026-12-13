@@ -17,6 +17,11 @@ const STATUS_TEXT: Record<string, string> = {
   resolved: "Resolved",
 };
 
+export function progressLabel(i: IncidentSummary) {
+  const stage = i.stage === "diagnosis" ? "2/2 · Diagnosing" : i.stage === "planning" ? "1/2 · Analyzing" : "Gathering evidence";
+  return i.elapsed_s == null ? "Investigating…" : `${stage} · ${i.elapsed_s}s`;
+}
+
 export function investigateLabel(i: IncidentSummary) {
   if (i.investigating || i.investigation_status === "running") return "Investigating…";
   if (i.investigation_status === "completed") return "Re-run investigation";
@@ -38,12 +43,12 @@ export default function IncidentPanel({
   startError: { id: string; message: string } | null;
 }) {
   return (
-    <section aria-label="Incidents" className="panel flex min-h-0 flex-col">
+    <section aria-label="Incidents" className="panel flex min-h-0 max-h-[470px] min-w-0 flex-col overflow-hidden lg:h-full">
       <div className="flex items-baseline justify-between border-b border-line px-4 py-3">
         <h2 className="case-title text-[16px]">Incidents</h2>
         <span className="text-[12px] text-ash">{incidents ? `${incidents.length} recorded` : ""}</span>
       </div>
-      <ol className="min-h-0 flex-1 overflow-y-auto">
+      <ol className="min-h-0 overflow-y-auto overscroll-contain [overflow-wrap:anywhere]">
         {incidents && !incidents.length && (
           <li className="px-4 py-6 text-[13px] leading-relaxed text-ash">
             No incidents. Sherlog Holmes opens one automatically when error rate, latency or pool utilization crosses its
@@ -53,6 +58,7 @@ export default function IncidentPanel({
         {incidents?.map((i) => {
           const isSel = i.id === selected;
           const running = i.investigating || i.investigation_status === "running";
+          const archived = !running && i.telemetry_available === false;
           return (
             <li key={i.id} className="border-b border-line last:border-0">
               <div
@@ -83,15 +89,19 @@ export default function IncidentPanel({
                     Probable origin: {svcName(i.probable_root_cause.service)}
                   </p>
                 )}
-                {i.investigation_status === "failed" && i.investigation_error && (
-                  <p className="mt-1 text-[12px] text-bad">Investigation failed: {i.investigation_error}</p>
+                {archived && <p className="mt-1 text-[12px] text-ash">Archived · Telemetry expired</p>}
+                {!archived && i.investigation_status === "failed" && (
+                  <p className="mt-1 text-[12px] text-warn">Last attempt failed · Select for details</p>
                 )}
                 {startError?.id === i.id && <p className="mt-1 text-[12px] text-bad">{startError.message}</p>}
-                <div className="mt-2.5">
+                {!archived && <div className="mt-2.5">
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
-                      onInvestigate(i.id);
+                      if (i.investigation_status === "completed") {
+                        onSelect(i.id);
+                        document.getElementById("case-report")?.scrollIntoView({ behavior: "smooth" });
+                      } else onInvestigate(i.id);
                     }}
                     disabled={running}
                     className="rounded-md px-3 py-1.5 text-[13px] font-semibold disabled:cursor-progress"
@@ -101,9 +111,9 @@ export default function IncidentPanel({
                         : { background: running ? "var(--brass-dim)" : "var(--brass)", color: "#1a1610" }
                     }
                   >
-                    {investigateLabel(i)}
+                    {running ? progressLabel(i) : i.investigation_status === "completed" ? "View report" : investigateLabel(i)}
                   </button>
-                </div>
+                </div>}
               </div>
             </li>
           );

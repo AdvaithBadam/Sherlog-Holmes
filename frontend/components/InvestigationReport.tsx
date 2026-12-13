@@ -6,7 +6,7 @@ import { fetcher, post } from "@/lib/api";
 import { clock, svcName } from "@/lib/format";
 import type { IncidentDetail, Investigation, Report, TelemetryRecord } from "@/lib/types";
 import EvidenceBoard from "./EvidenceBoard";
-import { investigateLabel } from "./IncidentPanel";
+import { investigateLabel, progressLabel } from "./IncidentPanel";
 import Timeline from "./Timeline";
 
 const HYP: Record<string, { text: string; color: string }> = {
@@ -291,6 +291,7 @@ export default function InvestigationReport({
   }
 
   const running = data.investigating || attempt?.status === "running";
+  const archived = !running && inc.telemetry_available === false;
 
   return (
     <div className="space-y-4">
@@ -302,7 +303,7 @@ export default function InvestigationReport({
             {inc.resolved_at ? `, resolved ${clock(inc.resolved_at)}` : ", still active"}.
           </p>
         </div>
-        {!running && (
+        {!running && !archived && (
           <button
             onClick={() => onInvestigate(inc.id)}
             className="rounded-md px-3 py-1.5 text-[13px] font-semibold"
@@ -324,7 +325,7 @@ export default function InvestigationReport({
           <div>
             <p className="text-[14px] text-parchment">Investigating {inc.id} with the {MODE_TEXT[attempt?.mode ?? ""] ?? attempt?.mode}…</p>
             <p className="mt-1 text-[12.5px] text-ash">
-              Building a graph-guided evidence bundle, then waiting for the engine. Requests for more evidence appear below as they happen.
+              {progressLabel(inc)}
             </p>
             {attempt?.evidence_requests.map((r, i) => (
               <p key={i} className="mt-1 font-mono text-[11.5px] text-ash">
@@ -335,17 +336,25 @@ export default function InvestigationReport({
         </section>
       )}
 
-      {attempt?.status === "failed" && !running && (
+      {archived && (
+        <section className="panel p-5 text-[13px] text-ash">
+          Archived case. The original telemetry has expired. Use Demo controls to replay the recording and investigate the new incident.
+          {attempt?.error && <details className="mt-2 [overflow-wrap:anywhere]">
+            <summary className="cursor-pointer">Last attempt details</summary>{attempt.error}
+          </details>}
+        </section>
+      )}
+      {attempt?.status === "failed" && !running && !archived && (
         <section className="panel p-5" style={{ borderColor: "var(--bad)" }}>
           <p className="text-[14px] text-parchment">The investigation didn&apos;t finish.</p>
-          <p className="mt-1 font-mono text-[12.5px] text-bad">{attempt.error}</p>
+          <p className="mt-1 font-mono text-[12.5px] text-bad [overflow-wrap:anywhere]">{attempt.error}</p>
           <p className="mt-2 text-[12.5px] text-ash">
             Incident detection and telemetry are unaffected. Check the engine configuration (INVESTIGATION_MODE, Gemini API key) and retry.
           </p>
         </section>
       )}
 
-      {!inv && !running && (
+      {!inv && !running && !archived && (
         <section className="panel p-5 text-[13.5px] leading-relaxed text-ash">
           Not investigated yet. Investigating collects failed traces, logs and metrics along the dependency graph for this incident window
           and asks the {MODE_TEXT[inc.investigation_mode ?? ""] ?? "investigation engine"} to identify where the failure started.
@@ -355,7 +364,7 @@ export default function InvestigationReport({
       {report && inv && inv.id !== attempt?.id && (
         <p className="panel p-3 text-[13px] text-ash">
           Showing the earlier successful report {inv.id}, completed {inv.finished_at}.
-          {running ? " A new investigation is running." : " The latest attempt failed."}
+          {running ? " A new investigation is running." : archived ? "" : " The latest attempt failed."}
         </p>
       )}
 

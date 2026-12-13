@@ -221,7 +221,7 @@ What the platform does with it:
   In live mode, ids the engine lists in `verification.invalid_references` are also treated as unverified. Reports saved before this check show `verified_outside_bundle`.
 - **Unsupported claims.** A supported hypothesis without evidence, or a root cause that cites none, is listed under *Limitations*. Your own `verification` block is shown as well.
 - **Graph display.** `root_cause.service` gets the "Probable origin" ring and `failure_propagation` draws the red propagation path, but only after the investigation completes.
-- **Failures.** Timeouts (`INVESTIGATION_TIMEOUT_SECONDS`, 120), exceptions and non-dict results mark the investigation as failed. The error is shown, and the user can retry.
+- **Failures.** Timeouts (`INVESTIGATION_TIMEOUT_SECONDS`, 240), exceptions and non-dict results mark the investigation as failed. The error is shown, and the user can retry.
 
 ### Alternative: separate HTTP service
 

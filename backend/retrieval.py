@@ -114,7 +114,7 @@ def _pick_failed_traces(spans: List[Dict[str, Any]], limit: int) -> List[str]:
     return chosen
 
 
-def _log_groups(logs: Iterable[Dict[str, Any]], max_groups: int) -> List[Dict[str, Any]]:
+def _log_groups(logs: Iterable[Dict[str, Any]], max_groups: int, trace_ids=()) -> List[Dict[str, Any]]:
     groups: "OrderedDict[tuple, Dict[str, Any]]" = OrderedDict()
     for l in logs:
         key = (l["service"], l.get("level"), template(l.get("message", "")))
@@ -126,6 +126,12 @@ def _log_groups(logs: Iterable[Dict[str, Any]], max_groups: int) -> List[Dict[st
         else:
             g["occurrences"] += 1
             g["last_seen"] = l["timestamp"]
+            # Prefer a representative whose corresponding spans are in the bundle.
+            if l.get("trace_id") in trace_ids and g.get("trace_id") not in trace_ids:
+                old_id = g["id"]
+                g.update(clean(l))
+                g["duplicate_ids"] = ([old_id] + g["duplicate_ids"])[:3]
+                continue
             if len(g["duplicate_ids"]) < 3:
                 g["duplicate_ids"].append(l["id"])
     ordered = sorted(groups.values(), key=lambda g: (-(g["level"] in ("ERROR", "FATAL", "CRITICAL")), -g["occurrences"]))
@@ -241,7 +247,7 @@ def build_evidence_bundle(incident: Dict[str, Any]) -> Dict[str, Any]:
     # 4. Logs.
     focus_logs = storage.query_telemetry(service=focus_list, types="log", level="ERROR,WARN,FATAL,CRITICAL",
                                          start=start, end=end, limit=5000)
-    log_groups = _log_groups(focus_logs, MAX_LOG_GROUPS)
+    log_groups = _log_groups(focus_logs, MAX_LOG_GROUPS, trace_ids)
     if context_list:
         ctx_logs = storage.query_telemetry(service=context_list, types="log", level="ERROR,WARN,FATAL,CRITICAL",
                                            start=start, end=end, limit=500)

@@ -197,6 +197,10 @@ async def _call_engine(mode: str, bundle: Dict[str, Any], budget: EvidenceBudget
     if mode == "live":
         fn = _load_live_engine()
         if inspect.iscoroutinefunction(fn):
+            if "progress" in inspect.signature(fn).parameters:
+                def progress(stage):
+                    budget.inv["stage"] = stage
+                return await fn(bundle, budget.async_, progress=progress)
             return await fn(bundle, budget.async_)
         result = await asyncio.to_thread(fn, bundle, budget.sync)
         if inspect.isawaitable(result):

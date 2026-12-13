@@ -99,6 +99,14 @@ def _monitoring() -> Dict[str, Any]:
     }
 
 
+def _has_telemetry(inc: Dict[str, Any]) -> bool:
+    window = inc["time_window_epoch"]
+    return bool(get_storage().query_telemetry(
+        start=window["start"], end=max(window["end"], inc["last_signal_epoch"]) + 5,
+        service_or_target=inc.get("affected_services") or [inc["affected_service"]], limit=1,
+    ))
+
+
 def _incident_summary(inc: Dict[str, Any]) -> Dict[str, Any]:
     keys = ("id", "status", "severity", "detected_at", "affected_service", "affected_services", "alert",
             "investigation_status", "investigation_id", "investigation_mode", "investigation_error", "probable_root_cause",
@@ -106,6 +114,11 @@ def _incident_summary(inc: Dict[str, Any]) -> Dict[str, Any]:
     out = {k: inc.get(k) for k in keys}
     out["signal_count"] = len(inc.get("signals", []))
     out["investigating"] = investigation_adapter.manager.is_running(inc["id"])
+    out["telemetry_available"] = _has_telemetry(inc)
+    if out["investigating"]:
+        active = investigation_adapter.manager.active.get(inc["id"], {})
+        out["stage"] = active.get("stage")
+        out["elapsed_s"] = int(time.time() - active.get("started_epoch", time.time()))
     return out
 
 
@@ -347,6 +360,7 @@ def _group_evidence(check: Optional[Dict[str, Any]]) -> Dict[str, List[Dict[str,
 @app.get("/incidents/{incident_id}", tags=["incidents"])
 def get_incident(incident_id: str) -> Dict[str, Any]:
     inc = _require_incident(incident_id)
+    inc.update(_incident_summary(inc))
     inv = _latest_investigation(incident_id)
     successful = get_storage().completed_investigation(incident_id)
     inv_out = _public_investigation(inv)
@@ -389,9 +403,11 @@ async def get_bundle(incident_id: str, fresh: bool = False) -> Dict[str, Any]:
 
 
 async def _start_investigation(incident_id: str, mode: Optional[str]) -> JSONResponse:
-    _require_incident(incident_id)
+    inc = _require_incident(incident_id)
     if mode and mode not in ("mock", "live", "http"):
         raise HTTPException(400, "mode must be mock, live or http")
+    if not _has_telemetry(inc):
+        raise HTTPException(410, "Telemetry expired. Replay the recording to investigate a new incident.")
     try:
         inv = await investigation_adapter.manager.start(incident_id, mode)
     except investigation_adapter.InvestigationConflict as e:

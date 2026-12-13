@@ -30,11 +30,20 @@ def diagnosis(bundle, service, eid):
 
 @pytest.mark.parametrize("scenario", ["auth", "pool"])
 def test_live_api_with_simulated_provider(monkeypatch, auth_dataset, scenario):
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
     run_dataset(auth_dataset if scenario == "auth" else _records(), tail=45)
     inc, = get_storage().list_incidents()
     service = "auth-service" if scenario == "auth" else "postgresql-pool"
     calls = []
     async def provider(client, url, json):
+        assert url.startswith("https://generativelanguage.googleapis.com/v1beta/models/")
+        assert url.endswith(":generateContent")
+        assert client.headers["x-goog-api-key"] == "test-only"
+        assert json["generationConfig"] == {
+            "thinkingConfig": {"thinkingLevel": "LOW"},
+            "responseMimeType": "application/json",
+            "responseJsonSchema": (engine.Diagnosis if calls else engine.Plan).model_json_schema(),
+        }
         payload = jsonlib.loads(json["contents"][0]["parts"][0]["text"])
         b = payload["bundle"]
         calls.append(payload)
@@ -86,6 +95,47 @@ def test_unsupplied_reference_and_incomplete_evidence(auth_dataset):
     assert adapter.check_references(result, set(), {eid})["status"][eid] == "verified_retrieved"
 
 
+@pytest.mark.parametrize("status,trace_id", [("OK", "same"), ("ERROR", "different"), ("ERROR", "same")])
+def test_propagation_requires_connected_failed_trace(status, trace_id):
+    chain = ["db", "worker", "gateway"]
+    bundle = {"incident_id": "INC-test", "affected_service": "gateway",
+              "topology": {"services": chain, "edges": [["gateway", "worker"], ["worker", "db"]]}}
+    records = {
+        "a": dict(id="a", type="trace", service="worker", target_service="db", trace_id="same", status="ERROR"),
+        "b": dict(id="b", type="trace", service="gateway", target_service="worker", trace_id=trace_id, status=status),
+    }
+    report = diagnosis(bundle, "db", "a")
+    report["failure_propagation"] = chain
+    verified = engine._verify(report, bundle, records)
+    supported = status == "ERROR" and trace_id == "same"
+    assert verified["failure_propagation"] == (chain if supported else [])
+    assert bool(verified["verification"]["unsupported_claims"]) != supported
+
+
+def test_normalize_verified_path_to_alert_and_link_only_matching_log():
+    bundle = {"incident_id": "INC-test", "affected_service": "worker",
+              "topology": {"services": ["db", "worker", "gateway"],
+                           "edges": [["gateway", "worker"], ["worker", "db"]]}}
+    records = {
+        "log": dict(id="log", type="log", service="worker", trace_id="t", level="ERROR",
+                    attributes={"error_type": "TimeoutError"}),
+        "a": dict(id="a", type="trace", service="worker", target_service="db", trace_id="t", status="ERROR",
+                  attributes={"error_type": "TimeoutError"}),
+        "b": dict(id="b", type="trace", service="gateway", target_service="worker", trace_id="t", status="ERROR"),
+    }
+    def verify():
+        report = diagnosis(bundle, "db", "log")
+        report["failure_propagation"] = ["gateway", "worker", "db"]
+        return engine._verify(report, bundle, records)
+    result = verify()
+    assert result["root_cause"]["evidence_ids"] == ["log", "a"]
+    assert result["failure_propagation"] == ["db", "worker"]
+    records["b"]["status"] = "OK"
+    assert verify()["failure_propagation"] == []
+    records["log"]["trace_id"] = "unrelated"
+    assert verify()["root_cause"]["service"] is None
+
+
 def test_schema_and_service_guards():
     b = {"incident_id": "INC-test", "topology": {"services": ["gateway"]}, "affected_service": "gateway"}
     for key, value in [("status", "certain"), ("confidence", 0.99)]:
@@ -118,6 +168,53 @@ def test_provider_errors_do_not_expose_response(status):
                 await engine._generate(client, "https://example.test", "plan", {}, engine.Plan)
             assert "secret-marker" not in str(error.value)
     asyncio.run(run())
+
+@pytest.mark.parametrize("schema,stage", [(engine.Plan, "planning"), (engine.Diagnosis, "diagnosis")])
+def test_structured_provider_error_is_safe_and_actionable(schema, stage):
+    def handler(req):
+        assert req.extensions["timeout"]["read"] > 55
+        return httpx.Response(400, json={"error": {
+            "status": "INVALID_ARGUMENT",
+            "message": "Invalid responseJsonSchema field. token=private-data test-only\nrequest body",
+            "details": [{"debug": "private details"}],
+        }})
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler),
+                                     headers={"x-goog-api-key": "test-only"}) as client:
+            client.deadline = engine.time.monotonic() + 120
+            with pytest.raises(RuntimeError) as exc:
+                await engine._generate(client, "https://example.test/models/model:generateContent", "", {}, schema)
+            detail = str(exc.value)
+            assert f"HTTP 400 ({stage}, model): INVALID_ARGUMENT Invalid responseJsonSchema field" in detail
+            assert all(s not in detail for s in ("test-only", "private", "request body"))
+            assert client.provider_requests == 1
+    asyncio.run(run())
+
+
+def test_expired_incident_cannot_be_diagnosed_from_alert_alone(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-only")
+    empty = dict(logs=[], metrics=[], traces=[], comparison_traces=[])
+    with pytest.raises(ValueError, match="No retained telemetry"):
+        asyncio.run(engine.investigate_incident(empty, None))
+
+
+def test_expired_case_is_read_only_without_losing_report(auth_dataset):
+    run_dataset(auth_dataset, tail=90)
+    inc, = get_storage().list_incidents()
+    path = "/incidents/" + inc["id"]
+    with TestClient(main.app) as client:
+        assert client.get(path).json()["incident"]["telemetry_available"]
+        assert client.post(path + "/investigate?mode=mock").status_code == 202
+        saved = _wait(client, inc["id"])["investigation"]
+        assert saved["status"] == "completed"
+        get_storage().prune(now=inc["detected_epoch"] + 10**8)
+        assert not client.get("/dashboard").json()["incidents"][0]["telemetry_available"]
+        assert client.post(path + "/investigate?mode=live").status_code == 410
+        detail = client.get(path).json()
+        assert not detail["incident"]["telemetry_available"]
+        assert detail["investigation"]["id"] == saved["id"]
+        assert detail["successful_investigation"]["report"] == saved["report"]
 
 @pytest.mark.parametrize("statuses,fallback,expected", [
     ([503, 200], "", ["primary", "primary"]),

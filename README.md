@@ -120,7 +120,7 @@ Start each terminal in the repository root.
 python3 -m venv .venv
 .venv/bin/python -m pip install -r backend/requirements.txt
 printf 'Gemini API key: '; read -rs GEMINI_API_KEY; echo; export GEMINI_API_KEY
-export GEMINI_MODEL=gemini-3.8-flash INVESTIGATION_MODE=live
+export GEMINI_MODEL=gemini-3.5-flash-lite INVESTIGATION_MODE=live
 .venv/bin/python -m uvicorn main:app --app-dir backend --host 0.0.0.0 --port 8000
 ```
 
@@ -159,7 +159,7 @@ $python = "$env:LOCALAPPDATA\Python\pythoncore-3.13-64\python.exe"
 if (Test-Path $python) { & $python -m venv .venv } else { py -3.13 -m venv .venv }
 .\.venv\Scripts\python.exe -m pip install -r backend/requirements.txt
 $env:GEMINI_API_KEY = [System.Net.NetworkCredential]::new('', (Read-Host 'Gemini API key' -AsSecureString)).Password
-$env:GEMINI_MODEL = 'gemini-3.8-flash'
+$env:GEMINI_MODEL = 'gemini-3.5-flash-lite'
 $env:INVESTIGATION_MODE = 'live'
 .\.venv\Scripts\python.exe -m uvicorn main:app --app-dir backend --host 0.0.0.0 --port 8000
 ```
@@ -201,7 +201,10 @@ Select the new incident and investigate as above. More manual fault and traffic 
 **Provider troubleshooting**. For HTTP 400/401/403 check the key, project and model access.
 For 404 select a model enabled for the project via `GEMINI_MODEL`. For 429 check the project's
 quota and wait for its rate limit to clear. For a timeout, check connectivity and
-`INVESTIGATION_TIMEOUT_SECONDS` (default 120). Retry from the incident panel.
+`INVESTIGATION_TIMEOUT_SECONDS` (default 240 across both stages). Retry from the incident panel.
+Process environment variables take precedence over the root and backend `.env` files.
+Restart Uvicorn after changing credentials. If an old incident has no retained telemetry,
+replay its recording and investigate the newly detected incident.
 Live mode surfaces provider and schema errors. The backend runs two structured reasoning stages
 with at most three scoped evidence requests of twenty records each. A verified reference
 confirms a supplied record exists in storage. Claim support still requires human review.

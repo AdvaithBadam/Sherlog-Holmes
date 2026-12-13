@@ -60,7 +60,7 @@ class Settings:
         # Investigation
         self.investigation_mode: str = os.getenv("INVESTIGATION_MODE", "mock").lower()  # mock | live | http
         self.investigator_url: str = os.getenv("INVESTIGATOR_URL", "")
-        self.investigation_timeout_s: float = _f("INVESTIGATION_TIMEOUT_SECONDS", 120)
+        self.investigation_timeout_s: float = _f("INVESTIGATION_TIMEOUT_SECONDS", 240)
         self.max_evidence_requests: int = _i("MAX_EVIDENCE_REQUESTS", 10)
         self.max_evidence_per_request: int = _i("MAX_EVIDENCE_PER_REQUEST", 100)
 
